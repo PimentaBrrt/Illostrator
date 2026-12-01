@@ -31,7 +31,8 @@ concurrency:
 jobs:
   release:
     runs-on: windows-latest
-    timeout-minutes: 180
+    # Compiling the tests takes 1h30 and the release build about 1h, from a cold cache more.
+    timeout-minutes: 330
     env:
       TARGET: x86_64-pc-windows-msvc
       GH_TOKEN: ${{ github.token }}
@@ -97,6 +98,11 @@ jobs:
           # The cache holds compiled dependencies, not results: a failed run still saves it.
           cache-on-failure: true
 
+      - name: nextest
+        if: steps.tree.outputs.skip != 'true' && !inputs.skip_tests
+        # The test runner VectorCraft's CI uses, at the version its .config/nextest.toml requires.
+        run: curl -sSfL https://get.nexte.st/0.9.150/windows-tar | tar zxf - -C "${CARGO_HOME:-$HOME/.cargo}/bin"
+
       - name: Test
         if: steps.tree.outputs.skip != 'true' && !inputs.skip_tests
         shell: pwsh
@@ -106,18 +112,23 @@ jobs:
           # takes long to link (Loloshop's first run spent 3h50 compiling its tests that way).
           # Without debug info, as PhotoCraft's Windows CI. Every default workspace member.
           CARGO_PROFILE_DEV_DEBUG: "0"
+          # A temp folder with no 8.3 short name in its path. The runner's own TEMP is
+          # C:\Users\RUNNER~1\..., and VectorCraft's script file grants compare it with the long
+          # name the files resolve to (runneradmin): plugin_import and script_startup failed on it.
+          # Rust's temp_dir() reads TMP first.
+          TMP: ${{ runner.temp }}
+          TEMP: ${{ runner.temp }}
         run: |
           # VectorCraft tests that fail on Windows by VectorCraft's own doing, listed with the
           # reason in layer/skip-tests.txt.
           $skip = @(Get-Content ..\layer\skip-tests.txt | ForEach-Object { ($_ -replace '#.*', '').Trim() } | Where-Object { $_ } | ForEach-Object { '--skip'; $_ })
-          cargo test --locked --no-fail-fast -- @skip
-          if ($LASTEXITCODE -ne 0) {
-            # VectorCraft's CI tests on Linux only, and a few of its tests race background threads
-            # (placed documents' bitmaps): once more, already built. A real failure fails twice.
-            Write-Host "::warning::Tests failed; running them once more"
-            cargo test --locked --no-fail-fast -- @skip
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
+          # nextest, as VectorCraft's CI: each test in its own process. Under a plain `cargo test`
+          # the 5000-odd ui-egui tests share one process, which ran out of memory on the runner
+          # (2026-12). VectorCraft's CI tests on Linux only, and a few of its tests race background
+          # threads (placed documents' bitmaps): a failed test runs once more. A real failure
+          # fails twice. Doctests are left out: none of VectorCraft's crates has one.
+          cargo nextest run --locked --no-fail-fast --retries 1 -- @skip
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build
         if: steps.tree.outputs.skip != 'true'
