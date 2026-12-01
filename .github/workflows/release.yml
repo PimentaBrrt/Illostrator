@@ -98,6 +98,16 @@ jobs:
           # The cache holds compiled dependencies, not results: a failed run still saves it.
           cache-on-failure: true
 
+      - name: More virtual memory
+        if: steps.tree.outputs.skip != 'true'
+        # The runner's 16 GB and small paging file ran out compiling VectorCraft's test binaries
+        # ("The paging file is too small for this operation to complete", os error 1455).
+        uses: al-cheb/configure-pagefile-action@v1.5
+        with:
+          minimum-size: 16GB
+          maximum-size: 32GB
+          disk-root: "D:"
+
       - name: nextest
         if: steps.tree.outputs.skip != 'true' && !inputs.skip_tests
         # The test runner VectorCraft's CI uses, at the version its .config/nextest.toml requires.
