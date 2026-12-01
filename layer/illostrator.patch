@@ -1167,7 +1167,7 @@ index c51907c70e..c3bb886db6 100644
              if sp.key == "showExternalScriptWarning" {
                  let english = "Script File Access revoke read write file folder";
 diff --git a/crates/ui-egui/src/updates_ui.rs b/crates/ui-egui/src/updates_ui.rs
-index d6b6e28a8b..017e772653 100644
+index d6b6e28a8b..40541fa54b 100644
 --- a/crates/ui-egui/src/updates_ui.rs
 +++ b/crates/ui-egui/src/updates_ui.rs
 @@ -35,7 +35,10 @@ impl Runtime {
@@ -1191,3 +1191,13 @@ index d6b6e28a8b..017e772653 100644
  pub(crate) fn check(app: &mut VectorcraftApp) -> Result<Value, String> {
      // PLAN: assumed `VectorcraftApp::dialogs() -> Option<handle>` whose `with(|host: &mut DialogHost| ..)` runs on the host (wg.S1).
      let dialogs = app.dialogs().ok_or("no window")?;
+@@ -306,7 +311,8 @@ mod tests {
+         assert!(app_updates_allowed_for(LaunchIdentity::Stable));
+         assert!(!app_updates_allowed_for(LaunchIdentity::NightlyV1));
+         assert!(Runtime::for_identity(LaunchIdentity::NightlyV1).updater.is_none());
+-        assert!(Runtime::for_identity(LaunchIdentity::Stable).updater.is_some());
++        // Illostrator updates through its installer: not even a stable build has an updater.
++        assert!(Runtime::for_identity(LaunchIdentity::Stable).updater.is_none());
+ 
+         let mut app = app_with_saved_object();
+         // A nightly's runtime has no updater at all, so not even the frame that gives the app its
