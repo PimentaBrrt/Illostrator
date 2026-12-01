@@ -1,11 +1,11 @@
 diff --git a/apps/vectorcraft/build.rs b/apps/vectorcraft/build.rs
-index 7925e81c3..c4e70c7e4 100644
+index 8b21ec89a6..f5734b826f 100644
 --- a/apps/vectorcraft/build.rs
 +++ b/apps/vectorcraft/build.rs
-@@ -15,10 +15,10 @@ fn main() -> Result<(), String> {
-     res.set_icon("../../assets/app-icon/vectorcraft.ico")
-         .set("ProductName", "Illostrator")
-         .set("FileDescription", "Illostrator vector illustration editor")
+@@ -54,10 +54,10 @@ fn main() -> Result<(), String> {
+     res.set_icon(build_channel::windows_icon_path(nightly))
+         .set("ProductName", if nightly { "Illostrator Nightly" } else { "Illostrator" })
+         .set("FileDescription", if nightly { "Illostrator Nightly vector illustration editor" } else { "Illostrator vector illustration editor" })
 -        .set("CompanyName", "Learning Machines LLC")
 -        .set("LegalCopyright", "Copyright (c) the Illostrator authors. MIT OR Apache-2.0.")
 -        .set("OriginalFilename", "vectorcraft.exe")
@@ -14,23 +14,28 @@ index 7925e81c3..c4e70c7e4 100644
 +        .set("LegalCopyright", "Copyright (c) the VectorCraft authors (Illostrator is a modified fork). MIT OR Apache-2.0.")
 +        .set("OriginalFilename", "Illostrator.exe")
 +        .set("InternalName", "Illostrator");
-     if let Err(e) = res.compile() {
-         if std::env::var_os("VECTORCRAFT_REQUIRE_WINRES").is_some() {
-             return Err(format!("embedding Windows resources failed: {e}"));
-diff --git a/apps/vectorcraft/src/main.rs b/apps/vectorcraft/src/main.rs
-index c5bc799fb..39a5b4617 100644
---- a/apps/vectorcraft/src/main.rs
-+++ b/apps/vectorcraft/src/main.rs
-@@ -540,7 +540,6 @@ fn main() -> std::process::ExitCode {
-                 prefs_dir::attach_metadata_templates_dir(&mut session);
-                 prefs_dir::attach_new_doc_profiles(&mut session);
-                 let mut app = VectorcraftApp::new(session, services(cc.winit_window().cloned(), cc.egui_ctx.clone()));
--                app.set_startup_update_check(true);
-                 load_prefs(&mut app, saved);
-                 safe_mode::after_start(&mut app, stopped);
-                 // The saved PDF presets live in their own folder (also read by vectorcraft-cli),
+     if nightly {
+         // The Launcher verifies the PE ProductVersion against the exact feed identity, not FileVersion.
+         res.set("ProductVersion", &built_version);
+diff --git a/apps/vectorcraft/src/host_services.rs b/apps/vectorcraft/src/host_services.rs
+index ca74f7ab35..0bf3cee76b 100644
+--- a/apps/vectorcraft/src/host_services.rs
++++ b/apps/vectorcraft/src/host_services.rs
+@@ -321,7 +321,11 @@ pub(crate) fn photocraft_candidates(home: Option<&std::path::Path>, path_var: Op
+         .into_iter()
+         .flatten()
+         .collect();
+-        return windows_candidates(registered_photocraft(), &folders, on_path);
++        // Loloshop (PhotoCraft renamed) where its installer puts it, before PhotoCraft's own places.
++        let mut registered: Vec<std::path::PathBuf> =
++            std::env::var_os("LOCALAPPDATA").map(|d| std::path::PathBuf::from(d).join("Programs").join("Loloshop").join("Loloshop.exe")).into_iter().collect();
++        registered.extend(registered_photocraft());
++        return windows_candidates(registered, &folders, on_path);
+     }
+     on_path
+ }
 diff --git a/crates/engine/src/cmd/help.rs b/crates/engine/src/cmd/help.rs
-index 472e031ea..fe2df9d69 100644
+index 472e031ea8..fe2df9d69c 100644
 --- a/crates/engine/src/cmd/help.rs
 +++ b/crates/engine/src/cmd/help.rs
 @@ -1,52 +1,8 @@
@@ -91,189 +96,193 @@ index 472e031ea..fe2df9d69 100644
 +    Vec::new()
  }
 diff --git a/crates/ui-egui/src/canvas/home.rs b/crates/ui-egui/src/canvas/home.rs
-index c7904c615..77bc13f91 100644
+index ab1119a44d..d1c1495992 100644
 --- a/crates/ui-egui/src/canvas/home.rs
 +++ b/crates/ui-egui/src/canvas/home.rs
-@@ -22,7 +22,7 @@ pub(super) fn home(app: &mut VectorcraftApp, ui: &mut Ui, rect: egui::Rect) {
-     });
- }
+@@ -1,4 +1,4 @@
+-use craft::behavior::{ColumnWidth, IconId};
++use craft::behavior::ColumnWidth;
+ use craft::ui::buttons::{Link, LinkLook};
+ use craft::ui::contract::{Bind, Gap, Pad, Props as _, Show as _, ShowContainer as _, clicked};
+ use craft::ui::display::Text;
+@@ -14,8 +14,6 @@ use super::{Ui, VectorcraftApp, json};
+ /// The presets the Home screen offers as templates (`file.newPresets`).
+ const TEMPLATES: [&str; 6] = ["Letter", "A4", "Web 1920×1080", "Phone 390×844", "Postcard", "Social Square Post 1080×1080"];
  
--/// The Home screen's column: welcome, New / Open, Recent Files, Learn, presets and community links.
-+/// The Home screen's column: welcome, New / Open, Recent Files, Learn, presets and what it is based on.
- fn home_content(app: &mut VectorcraftApp, ui: &mut Ui) {
-     let t = Tokens::get(ui.ctx());
-     // The welcome and the New / Open buttons sit centred, as PhotoCraft's Home screen does (#4684).
-@@ -62,11 +62,8 @@ fn home_content(app: &mut VectorcraftApp, ui: &mut Ui) {
-         }
-     });
-     ui.add_space(28.0);
--    ui.vertical_centered(|ui| {
--        ui.label(egui::RichText::new(tl!("Community")).font(theme::semibold(14.0)).color(t.text));
--        ui.add_space(10.0);
--        crate::community::links_centered(app, ui);
--    });
-+    // Illostrator has no community of its own: only what it is based on.
-+    crate::community::links_centered(app, ui);
- }
+-/// The icons of the three `community::link_urls` links, in their order.
+-const LINK_ICONS: [&str; 3] = ["globe", "external-link", "git-branch"];
  
- /// The id of the Home screen's Quick skill guide card.
+ /// The Learn cards across a full-width column, and across a narrower one.
+ const FOUR: &[ColumnWidth] = &[ColumnWidth::fill(1.0); 4];
+@@ -35,14 +33,8 @@ pub(super) fn home(app: &mut VectorcraftApp, ui: &mut Ui, rect: egui::Rect) {
+         .filter_map(|name| vectorcraft_engine::cmd::newdoc::find(&app.session, name))
+         .map(|s| Template::new(s.name.clone(), s.name.clone(), s.size_label()).page(s.width, s.height))
+         .collect();
+-    let mut links = vec![];
+-    let discord = crate::credits::discord_url(app);
+-    if !discord.is_empty() {
+-        links.push(StartLink::url(tl!("Join our Discord"), Some(IconId::new("message-circle")), discord).primary());
+-    }
+-    for ((label, url), icon) in crate::community::link_urls(app).into_iter().zip(LINK_ICONS) {
+-        links.push(StartLink::url(tl!(label), Some(IconId::new(icon)), url));
+-    }
++    // Illostrator has no website or community of its own: no links, so no Community section.
++    let links: Vec<StartLink> = Vec::new();
+     let mut pressed = None;
+     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::top_down(egui::Align::Min)));
+     // Production's community links read in the accent alone, with no underline.
 diff --git a/crates/ui-egui/src/chrome.rs b/crates/ui-egui/src/chrome.rs
-index 9b8e4ba27..4663e6b0c 100644
+index 37789fa1c3..af2b77e4ed 100644
 --- a/crates/ui-egui/src/chrome.rs
 +++ b/crates/ui-egui/src/chrome.rs
-@@ -108,9 +108,10 @@ pub fn app_bar(app: &mut VectorcraftApp, ui: &mut Ui) {
-                 field: field.width,
-                 icon: BAR_ICON,
-                 gap: ui.spacing().item_spacing.x,
--                community: crate::community::discord_width(ui, false),
-+                // Illostrator has no community button.
-+                community: 0.0,
-             });
--            let (switcher, ws_w, learn, discord) = (fit.switcher, fit.switcher_w, fit.learn, fit.community);
-+            let (switcher, ws_w, learn, _community) = (fit.switcher, fit.switcher_w, fit.learn, fit.community);
-             let mut rui = ui.new_child(egui::UiBuilder::new().max_rect(right).layout(egui::Layout::right_to_left(egui::Align::Center)));
-             let ui = &mut rui;
-             // Workspace switcher: shows the current workspace, opens Window → Workspace.
-@@ -162,10 +163,6 @@ pub fn app_bar(app: &mut VectorcraftApp, ui: &mut Ui) {
-                     app.ui.status = e;
+@@ -51,8 +51,6 @@ const PALETTE: &str = "help.commandPalette";
+ enum Trailing {
+     /// The Safe Mode label, shown only in Safe Mode.
+     Safe,
+-    /// The community button.
+-    Discord,
+     /// The search icon that opens the command palette.
+     Search,
+     /// The workspace switcher.
+@@ -61,13 +59,13 @@ enum Trailing {
+ 
+ impl Trailing {
+     /// The controls in the order they are drawn.
+-    const SHOWN: [Trailing; 4] = [Trailing::Discord, Trailing::Search, Trailing::Safe, Trailing::Switcher];
++    // Illostrator has no community button.
++    const SHOWN: [Trailing; 3] = [Trailing::Search, Trailing::Safe, Trailing::Switcher];
+ 
+-    /// The rank the bar gives it up in, lowest first: Discord, then the search. Each is also in a menu, so a hidden one
++    /// The rank the bar gives it up in, lowest first: the search. Each is also in a menu, so a hidden one
+     /// goes nowhere. Safe Mode and the switcher always show.
+     fn rank(self) -> Option<u8> {
+         match self {
+-            Trailing::Discord => Some(1),
+             Trailing::Search => Some(2),
+             Trailing::Safe | Trailing::Switcher => None,
+         }
+@@ -82,7 +80,6 @@ impl Trailing {
+                     app.run("help.safeMode", json!({})).ok();
                  }
              }
--            if discord {
--                ui.add_space(10.0);
--                crate::community::discord_button(app, ui, false);
--            }
-             if app.services.native_menu.is_some() {
-                 let title = ui.painter().layout_no_wrap("Illostrator".into(), egui::FontId::proportional(13.5), t.text);
-                 let title_rect = egui::Rect::from_center_size(full.center(), title.size());
+-            Trailing::Discord => crate::community::discord_button(app, ui),
+             // Named as production's search, not after the command's menu row.
+             Trailing::Search => {
+                 IconButton::command(IconId::new("search"), PALETTE).label(tl!("Search commands")).show(ui);
+diff --git a/crates/ui-egui/src/chrome/tests.rs b/crates/ui-egui/src/chrome/tests.rs
+index 5e0a1e7deb..a8771cac3f 100644
+--- a/crates/ui-egui/src/chrome/tests.rs
++++ b/crates/ui-egui/src/chrome/tests.rs
+@@ -437,7 +437,7 @@ fn hints_name_keys_as_the_menus_do() {
+ }
+ 
+ /// As the window narrows, the app bar gives up its right-hand controls one at a time, each before the one after it:
+-/// Discord, the search and last the workspace switcher; each keeps its whole width until it goes. Whatever shows lies inside the window. Safe Mode's rows are in `tests/safe_mode.rs`, whose
++/// the search and last the workspace switcher (Illostrator has no Discord button); each keeps its whole width until it goes. Whatever shows lies inside the window. Safe Mode's rows are in `tests/safe_mode.rs`, whose
+ /// process owns the Safe Mode switch.
+ #[test]
+ fn the_app_bar_gives_up_its_right_hand_controls_in_order() {
+@@ -446,7 +446,8 @@ fn the_app_bar_gives_up_its_right_hand_controls_in_order() {
+     // The bar is the shell's title bar, which only the whole window's frame draws.
+     let mut bar = Shown::new(app, egui::vec2(1600.0, 600.0), |app, ui| app.ui(ui));
+     // In the order the bar gives them up; the search's name goes on with its chord.
+-    let controls = ["Discord", "Search commands", "Choose a workspace"];
++    // Illostrator has no Discord button.
++    let controls = ["Search commands", "Choose a workspace"];
+     let mut before: Option<Vec<bool>> = None;
+     let mut search_widths = vec![];
+     for width in (30..=160).rev().map(|w| w as f32 * 10.0) {
+@@ -464,7 +465,7 @@ fn the_app_bar_gives_up_its_right_hand_controls_in_order() {
+         if let Some(before) = &before {
+             assert!(on.iter().zip(before).all(|(now, was)| !now || *was), "{width}: a control came back as the window narrowed: {on:?}");
+         }
+-        if let Some(search) = shown[1] {
++        if let Some(search) = shown[0] {
+             search_widths.push(search.rect.width());
+         }
+         before = Some(on);
+@@ -540,7 +541,8 @@ fn the_app_bar_keeps_its_right_hand_controls_an_item_gap_apart() {
+     });
+     bar.frame(Vec::new()).frame(Vec::new());
+     assert!(gap.get() > 0.0, "the item gap is read from the theme");
+-    let controls = ["Discord", "Search commands", "Choose a workspace"];
++    // Illostrator has no Discord button.
++    let controls = ["Search commands", "Choose a workspace"];
+     let rects: Vec<egui::Rect> = controls.iter().map(|c| bar.starting(c).unwrap_or_else(|| panic!("{c} shows")).rect).collect();
+     for pair in rects.windows(2) {
+         let between = pair[1].left() - pair[0].right();
 diff --git a/crates/ui-egui/src/community.rs b/crates/ui-egui/src/community.rs
-index 8ec55d0b2..c6295d1ea 100644
+index ba6ffae200..2d6f1bf653 100644
 --- a/crates/ui-egui/src/community.rs
 +++ b/crates/ui-egui/src/community.rs
-@@ -1,128 +1,39 @@
--//! Community and project links: the Discord button (header, About, Home) and the link list.
+@@ -1,92 +1,2 @@
+-//! Community and project links: the Discord button (app bar) and the URLs About and Home list.
 -//! Icons are Lucide's (ISC); Discord's own logo is a trademark, so the button uses a chat icon
 -//! on Discord's colour with the word "Discord".
-+//! What Illostrator is based on (About, Home), as plain text: it has no website or community of
-+//! its own.
- 
--use egui::{Color32, CornerRadius, Sense, Ui, vec2};
-+use egui::Ui;
- 
--use crate::theme::{self, Tokens};
--use crate::{VectorcraftApp, icons};
-+use crate::VectorcraftApp;
-+use crate::theme::Tokens;
- 
+-
+-use craft::behavior::IconId;
+-use craft::ui::buttons::Button;
+-use craft::ui::contract::{Props, Show};
+-use craft::ui::primitives::IconSpec;
+-use craft::ui::style::DataColor;
+-use egui::{Color32, Ui};
+-
+-use crate::VectorcraftApp;
+-
 -/// Discord's brand colour (a colour, not a logo).
 -const DISCORD: Color32 = Color32::from_rgb(0x58, 0x65, 0xF2);
 -
--/// The Discord button's label, height and width.
--fn discord_layout(ui: &Ui, large: bool) -> (std::sync::Arc<egui::Galley>, f32, f32) {
--    let (h, font, label) =
--        if large { (36.0, theme::semibold(14.0), tl!("Join our Discord")) } else { (24.0, egui::FontId::proportional(12.0), "Discord") };
--    let galley = ui.painter().layout_no_wrap(label.to_string(), font, Color32::PLACEHOLDER);
--    let w = galley.size().x + h * 0.55 + h * 0.9;
--    (galley, h, w)
--}
--
--/// The Discord button's width (the app bar drops it when space runs out).
--pub fn discord_width(ui: &Ui, large: bool) -> f32 {
--    discord_layout(ui, large).2
--}
--
--/// The Discord button: compact and quiet for the app bar, large for About / Home.
--pub fn discord_button(app: &mut VectorcraftApp, ui: &mut Ui, large: bool) -> egui::Response {
--    let (galley, h, w) = discord_layout(ui, large);
--    let icon = h * 0.55;
--    let (r, resp) = ui.allocate_exact_size(vec2(w, h), Sense::click());
--    let at = egui::pos2(0.0, r.center().y - galley.size().y / 2.0);
--    let ir = egui::Rect::from_center_size(r.left_center() + vec2(h * 0.35 + icon / 2.0, 0.0), vec2(icon, icon));
--    if large {
--        // The theme's accent, as the primary buttons use it, so the call to action matches the
--        // rest of the window (and PhotoCraft's, #4684); Discord's colour stays on the app-bar icon.
--        let t = Tokens::get(ui.ctx());
--        let fill = if resp.hovered() { t.accent } else { t.accent_strong };
--        ui.painter().rect_filled(r, CornerRadius::same((h / 2.0) as u8), fill);
--        icons::paint(ui, "message-circle", ir, Color32::WHITE);
--        ui.painter().galley(egui::pos2(ir.right() + h * 0.2, at.y), galley, Color32::WHITE);
--    } else {
--        // In the app bar it stays quiet: a soft button with Discord's colour on its icon alone.
--        let t = Tokens::get(ui.ctx());
--        ui.painter().rect_filled(r, CornerRadius::same(6), if resp.hovered() { t.hover } else { t.button });
--        icons::paint(ui, "message-circle", ir, DISCORD);
--        ui.painter().galley(egui::pos2(ir.right() + h * 0.2, at.y), galley, if resp.hovered() { t.text_strong } else { t.text });
--    }
--    let resp = resp.on_hover_text(tl!("Join the ArtCraft community on Discord (discord.gg/artcraft)"));
--    if resp.clicked() {
+-/// The Discord button: the app's filled push button with no edge, as production's app bar drew it, with Discord's colour
+-/// on its icon alone. It opens the community link.
+-pub fn discord_button(app: &mut VectorcraftApp, ui: &mut Ui) {
+-    let icon = IconSpec::svg(IconId::new("message-circle")).data_color(DataColor::new(DISCORD));
+-    let shown = Button::new(tl!("Discord")).icon(icon).tooltip(tl!("Join the ArtCraft community on Discord (discord.gg/artcraft)")).show(ui);
+-    if shown.clicks > 0 {
 -        app.open_link("help.discord");
 -    }
--    resp
 -}
 -
--/// One link row: icon, label, opens the command's URL. `centered` drops the icon so the label
--/// alone sits in the middle of the column.
--fn link(app: &mut VectorcraftApp, ui: &mut Ui, icon: &str, label: &str, cmd: &str, url: &str, centered: bool) {
--    let t = Tokens::get(ui.ctx());
--    let button = |ui: &mut Ui| ui.add(egui::Button::new(egui::RichText::new(label).color(t.accent).size(13.0)).frame(false)).on_hover_text(url);
--    let r = if centered {
--        button(ui)
--    } else {
--        ui.horizontal(|ui| {
--            icons::icon(ui, icon, 16.0, t.icon);
--            button(ui)
--        })
--        .inner
--    };
--    if r.clicked() {
--        app.open_link(cmd);
--    }
--}
--
--/// The Discord button and the website / app page / GitHub links.
-+/// "Based on Illustrator", where VectorCraft had its community links.
- pub fn links(app: &mut VectorcraftApp, ui: &mut Ui) {
--    links_in(app, ui, false);
-+    links_in(app, ui);
- }
- 
--/// [`links`] for a centred column (the Home screen's, as PhotoCraft's, #4684): the Discord button
--/// and the links, each in the middle.
-+/// [`links`] for a centred column (the Home screen's).
- pub fn links_centered(app: &mut VectorcraftApp, ui: &mut Ui) {
--    links_in(app, ui, true);
-+    ui.vertical_centered(|ui| links_in(app, ui));
- }
- 
--fn links_in(app: &mut VectorcraftApp, ui: &mut Ui, centered: bool) {
--    discord_button(app, ui, true);
--    ui.add_space(8.0);
+-/// The website, app page and GitHub links as (English label, URL), in that order: the one source
+-/// About and Home list them from.
+-pub fn link_urls(app: &mut VectorcraftApp) -> [(&'static str, String); 3] {
 -    let l = app.session.execute("help.links", &serde_json::json!({})).unwrap_or_default();
--    let s = |k: &str| l[k].as_str().unwrap_or("").to_string();
--    link(app, ui, "globe", tl!("ArtCraft website"), "help.website", &s("website"), centered);
--    link(app, ui, "external-link", tl!("Illostrator on getartcraft.com"), "help.appPage", &s("appPage"), centered);
--    link(app, ui, "git-branch", tl!("Source code on GitHub"), "help.github", &s("github"), centered);
-+fn links_in(_app: &mut VectorcraftApp, ui: &mut Ui) {
-+    let t = Tokens::get(ui.ctx());
-+    ui.label(egui::RichText::new(tl!("Based on Illustrator")).color(t.text_dim).size(13.0)); // brand-ok: what she knows the app as
- }
- 
- #[cfg(test)]
- mod tests {
-     use super::*;
-+    use crate::theme;
- 
-     #[test]
+-    let url = |k: &str| l[k].as_str().unwrap_or("").to_string();
+-    [
+-        (tl!("ArtCraft website"), url("website")),
+-        (tl!("Illostrator on getartcraft.com"), url("appPage")),
+-        (tl!("Source code on GitHub"), url("github")),
+-    ]
+-}
+-
+-#[cfg(test)]
+-mod tests {
+-    use super::*;
+-
+-    /// The URLs the frame after `app`'s last action asked to open.
+-    fn opened_in_frame(app: &mut VectorcraftApp, ctx: &egui::Context) -> Vec<String> {
+-        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| app.tick(ui.ctx()));
+-        out.textures_delta.clear();
+-        out.platform_output
+-            .commands
+-            .into_iter()
+-            .filter_map(|c| match c {
+-                egui::OutputCommand::OpenUrl(open) => Some(open.url),
+-                _ => None,
+-            })
+-            .collect()
+-    }
+-
+-    #[test]
 -    fn link_clicks_open_the_right_urls() {
--        use std::sync::{Arc, Mutex};
--        let opened = Arc::new(Mutex::new(vec![]));
--        let o = opened.clone();
--        let services = crate::Services { open_url: Some(Box::new(move |u: &str| o.lock().unwrap().push(u.to_string()))), ..Default::default() };
--        let mut app = VectorcraftApp::new(vectorcraft_engine::Session::new(), services);
+-        let mut app = VectorcraftApp::new(vectorcraft_engine::Session::new(), Default::default());
+-        let ctx = crate::testing::ui_context();
+-        let mut opened = vec![];
 -        for id in ["help.discord", "help.website", "help.appPage", "help.github"] {
 -            crate::menus::invoke(&mut app, id, serde_json::json!({}));
+-            opened.extend(opened_in_frame(&mut app, &ctx));
 -        }
 -        assert_eq!(
--            *opened.lock().unwrap(),
+-            opened,
 -            [
 -                "https://discord.gg/artcraft",
 -                "https://getartcraft.com",
@@ -284,35 +293,77 @@ index 8ec55d0b2..c6295d1ea 100644
 -        // The control channel / MCP path returns the URL without opening a browser.
 -        let v = app.run("help.discord", serde_json::json!({})).unwrap();
 -        assert_eq!(v["url"], "https://discord.gg/artcraft");
--        assert_eq!(opened.lock().unwrap().len(), 4);
-+    fn the_credit_draws_in_both_columns() {
-+        let mut app = VectorcraftApp::new(vectorcraft_engine::Session::new(), Default::default());
-         let ctx = egui::Context::default();
-         theme::install_fonts(&ctx);
-         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| links(&mut app, ui));
-         out.textures_delta.clear();
-+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| links_centered(&mut app, ui));
-+        out.textures_delta.clear();
-     }
+-        assert!(opened_in_frame(&mut app, &ctx).is_empty(), "nothing more is opened");
+-    }
+-
+-    #[test]
+-    fn link_urls_reads_the_three_help_links() {
+-        crate::i18n::set_current(crate::i18n::Lang::EN);
+-        let mut app = VectorcraftApp::new(vectorcraft_engine::Session::new(), Default::default());
+-        let links = link_urls(&mut app);
+-        assert_eq!(links.each_ref().map(|(label, _)| *label), ["ArtCraft website", "Illostrator on getartcraft.com", "Source code on GitHub"]);
+-        for (label, url) in &links {
+-            assert!(url.starts_with("https://"), "{label}: {url}");
+-        }
+-        assert_eq!(links, link_urls(&mut app), "the order is stable");
+-    }
+-}
++//! Community and project links. Illostrator has no website or community of its own, so it has no
++//! Discord button and About and Home list no links.
+diff --git a/crates/ui-egui/src/credits.rs b/crates/ui-egui/src/credits.rs
+index 1f4fee16f4..9b2a44782f 100644
+--- a/crates/ui-egui/src/credits.rs
++++ b/crates/ui-egui/src/credits.rs
+@@ -2,7 +2,7 @@
+ //! with recorded consent) and the AI models that helped. The tables are baked into the binary by
+ //! build.rs from contributors/contributors.json; nothing is read at run time.
+ 
+-use craft::ui::patterns::form_dialogs::{self as about, AboutInfo, AboutLink, Credits, HostedAbout, ModelCredit};
++use craft::ui::patterns::form_dialogs::{self as about, AboutInfo, Credits, HostedAbout, ModelCredit};
+ 
+ use crate::VectorcraftApp;
+ 
+@@ -59,31 +59,19 @@ pub fn credits() -> Credits {
+     Credits::new(contributors, models, TOTAL_COMMITS)
  }
-diff --git a/crates/ui-egui/src/dialogs/about.rs b/crates/ui-egui/src/dialogs/about.rs
-index 331af8554..4035728f1 100644
---- a/crates/ui-egui/src/dialogs/about.rs
-+++ b/crates/ui-egui/src/dialogs/about.rs
-@@ -64,7 +64,7 @@ fn about_tab(app: &mut VectorcraftApp, ui: &mut egui::Ui) {
-     ui.add_space(12.0);
-     ui.label(
-         egui::RichText::new(tl!(
--            "Part of ArtCraft. MIT OR Apache-2.0. Fonts: Source Sans 3, Inter, JetBrains Mono (OFL). Icons: Lucide (ISC) + Illostrator."
-+            "MIT OR Apache-2.0. Fonts: Source Sans 3, Inter, JetBrains Mono (OFL). Icons: Lucide (ISC) + Illostrator."
-         ))
-         .size(11.0),
-     );
+ 
+-/// The URL of the community Discord, or empty when the command gives none.
+-pub(crate) fn discord_url(app: &mut VectorcraftApp) -> String {
+-    let reply = app.session.execute("help.discord", &serde_json::json!({})).unwrap_or_default();
+-    reply["url"].as_str().unwrap_or_default().to_string()
+-}
+-
+ /// The About tab's contents.
+ pub fn about_info(app: &mut VectorcraftApp) -> AboutInfo {
+-    let discord = discord_url(app);
+-    let links = crate::community::link_urls(app).map(|(label, url)| AboutLink::new(tl!(label), url));
+     let mut built_with =
+-        tl!("Part of ArtCraft. MIT OR Apache-2.0. Fonts: Source Sans 3, Inter, JetBrains Mono (OFL). Icons: Lucide (ISC) + Illostrator.").to_string();
++        tl!("MIT OR Apache-2.0. Fonts: Source Sans 3, Inter, JetBrains Mono (OFL). Icons: Lucide (ISC) + Illostrator.").to_string();
+     // The GPU the window renders with, for bug reports (Preferences › Performance picks it).
+     if let Some(adapter) = &app.graphics_adapter {
+         built_with.push('\n');
+         built_with.push_str(&crate::i18n::fmt(tl!("Graphics: {adapter}"), &[("adapter", adapter.as_str())]));
+     }
+-    let mut info = AboutInfo::new(crate::os_window::name(), tl!("Open-source vector illustration in pure Rust."), crate::os_window::version())
+-        .links(links)
++    // Illostrator has no website or community of its own: no links and no community button.
++    AboutInfo::new(crate::os_window::name(), tl!("Open-source vector illustration in pure Rust."), crate::os_window::version())
+         .built_with(built_with)
+-        .icon(crate::brand::image());
+-    if !discord.is_empty() {
+-        info = info.community(AboutLink::new(tl!("Join our Discord"), discord));
+-    }
+-    info
++        .icon(crate::brand::image())
+ }
+ 
+ /// Help › About: opens the dialog on the window's host unless it is open. Before the window's first
 diff --git a/crates/ui-egui/src/i18n/bg.tsv b/crates/ui-egui/src/i18n/bg.tsv
-index 90573efad..a6b0f78e0 100644
+index cb51ea1748..f8dccaeffc 100644
 --- a/crates/ui-egui/src/i18n/bg.tsv
 +++ b/crates/ui-egui/src/i18n/bg.tsv
-@@ -2508,7 +2508,7 @@ font-technology	Variable	Променливи
+@@ -2844,7 +2844,7 @@ font-technology	Variable	Променливи
  	Paragraph Style Options	Опции за стил на абзац
  	Paragraph Styles	Стилове на абзац
  	Paragraph Symbol	Символ за абзац
@@ -321,7 +372,16 @@ index 90573efad..a6b0f78e0 100644
  	Password	Парола
  	Paste	Поставяне
  	Paste in Back	Поставяне отзад
-@@ -5685,7 +5685,7 @@ lighting	Light	Светлина
+@@ -3525,7 +3525,7 @@ digits	Malayalam	Малаялам
+ 	Linked pages show the file's own text.	Свързаните страници показват собствения текст на файла.
+ 	When a linked file changes, Automatically reads it again, Ask When Modified asks you first, and Manually leaves it and shows a note in the status bar.	Когато свързан файл се промени, „Автоматично“ го прочита отново, „Питане при промяна“ първо ви пита, а „Ръчно“ го оставя както е и показва бележка в лентата на състоянието.
+ 	On the desktop, the folder New from Template… and Save as Template… start in; leave it blank for Illostrator Templates in your documents folder.	В настолната версия папката, в която започват „Нов от шаблон…“ и „Запази като шаблон…“; оставете я празна за Illostrator Templates в папката ви с документи.
+-	Edit Original opens a linked file in the system's default app for its type; off, a linked raster image opens in PhotoCraft where it is installed.	„Редактиране на оригинал“ отваря свързан файл в стандартното приложение на системата за неговия тип; изключено, свързано растерно изображение се отваря в PhotoCraft, ако е инсталиран.
++	Edit Original opens a linked file in the system's default app for its type; off, a linked raster image opens in Loloshop where it is installed.	„Редактиране на оригинал“ отваря свързан файл в стандартното приложение на системата за неговия тип; изключено, свързано растерно изображение се отваря в Loloshop, ако е инсталиран.
+ 	A file saved by an older Illostrator version opens with [Converted] after its name, and Save asks where to save it; off, Save replaces the file.	Файл, запазен от по-стара версия на Illostrator, се отваря с [Converted] след името си и „Запазване“ пита къде да го запази; изключено, „Запазване“ замества файла.
+ 	Illostrator files and templates are saved compressed, so they are smaller, unless a save says otherwise; saves for versions that cannot open compressed files stay uncompressed.	Файловете и шаблоните на Illostrator се запазват компресирани и затова са по-малки, освен ако запазването не указва друго; запазванията за версии, които не отварят компресирани файлове, остават некомпресирани.
+ 	Copy and Cut also give other apps SVG code of the art; on the desktop, the code is not copied as text when the art embeds more than 1 MiB of images.	Копиране и Изрязване дават на други приложения и SVG кода на графиката; на настолния компютър кодът не се копира като текст, когато графиката вгражда изображения над 1 MiB.
+@@ -6494,7 +6494,7 @@ arrowhead	Feather	Перо
  	PDF/X-4:2010	PDF/X-4:2010
  	PRs	ПР-и
  	Page Cover 1640×624	Корица на страница 1640×624
@@ -330,11 +390,37 @@ index 90573efad..a6b0f78e0 100644
  	Pattern Swatches	Образци на мостри
  	Pen	Перо
  	Pentagram	Петограм
+diff --git a/crates/ui-egui/src/i18n/bs.tsv b/crates/ui-egui/src/i18n/bs.tsv
+index d0bfbb2aec..2c2143c48f 100644
+--- a/crates/ui-egui/src/i18n/bs.tsv
++++ b/crates/ui-egui/src/i18n/bs.tsv
+@@ -4872,7 +4872,7 @@ font-technology	Variable	Varijabilni
+ 	Linked pages show the file's own text.	Povezane stranice prikazuju vlastiti tekst datoteke.
+ 	When a linked file changes, Automatically reads it again, Ask When Modified asks you first, and Manually leaves it and shows a note in the status bar.	Kada se povezana datoteka promijeni, Automatski je ponovo čita, Pitaj kad je izmijenjeno vas prvo pita, a Ručno je ostavlja kakva jeste i prikazuje napomenu na statusnoj traci.
+ 	On the desktop, the folder New from Template… and Save as Template… start in; leave it blank for Illostrator Templates in your documents folder.	U desktop verziji folder u kojem počinju Novo iz predloška… i Sačuvaj kao predložak…; ostavite prazno za Illostrator Templates u vašem folderu dokumenata.
+-	Edit Original opens a linked file in the system's default app for its type; off, a linked raster image opens in PhotoCraft where it is installed.	Uredi original otvara povezanu datoteku u zadanoj aplikaciji sistema za njen tip; isključeno, povezana rasterska slika otvara se u PhotoCraftu ako je instaliran.
++	Edit Original opens a linked file in the system's default app for its type; off, a linked raster image opens in Loloshop where it is installed.	Uredi original otvara povezanu datoteku u zadanoj aplikaciji sistema za njen tip; isključeno, povezana rasterska slika otvara se u Loloshopu ako je instaliran.
+ 	A file saved by an older Illostrator version opens with [Converted] after its name, and Save asks where to save it; off, Save replaces the file.	Datoteka sačuvana starijom verzijom Illostratora otvara se sa [Converted] iza imena, a Sačuvaj pita gdje je sačuvati; isključeno, Sačuvaj zamjenjuje datoteku.
+ 	Illostrator files and templates are saved compressed, so they are smaller, unless a save says otherwise; saves for versions that cannot open compressed files stay uncompressed.	Illostrator datoteke i predlošci čuvaju se komprimirani, pa su manji, osim ako čuvanje ne kaže drugačije; čuvanja za verzije koje ne otvaraju komprimirane datoteke ostaju nekomprimirana.
+ 	Copy and Cut also give other apps SVG code of the art; on the desktop, the code is not copied as text when the art embeds more than 1 MiB of images.	Kopiraj i Izreži daju drugim aplikacijama i SVG kod crteža; na desktopu se kod ne kopira kao tekst kada crtež ugrađuje više od 1 MiB slika.
+diff --git a/crates/ui-egui/src/i18n/ca.tsv b/crates/ui-egui/src/i18n/ca.tsv
+index 276b1042c6..a9d1df3bb7 100644
+--- a/crates/ui-egui/src/i18n/ca.tsv
++++ b/crates/ui-egui/src/i18n/ca.tsv
+@@ -4242,7 +4242,7 @@ digits	Malayalam	Malaiàlam
+ 	Linked pages show the file's own text.	Les pàgines enllaçades mostren el text propi del fitxer.
+ 	When a linked file changes, Automatically reads it again, Ask When Modified asks you first, and Manually leaves it and shows a note in the status bar.	Quan un fitxer enllaçat canvia, Automàticament el torna a llegir, Pregunta quan es modifiqui us ho pregunta abans, i Manualment el deixa com està i mostra un avís a la barra d’estat.
+ 	On the desktop, the folder New from Template… and Save as Template… start in; leave it blank for Illostrator Templates in your documents folder.	A la versió d’escriptori, la carpeta on comencen Nou a partir d’una plantilla… i Desa com a plantilla…; deixeu-la buida per a Illostrator Templates a la vostra carpeta de documents.
+-	Edit Original opens a linked file in the system's default app for its type; off, a linked raster image opens in PhotoCraft where it is installed.	Edita l’original obre un fitxer enllaçat amb l’aplicació per defecte del sistema per al seu tipus; desactivat, una imatge ràster enllaçada s’obre a PhotoCraft si està instal·lat.
++	Edit Original opens a linked file in the system's default app for its type; off, a linked raster image opens in Loloshop where it is installed.	Edita l’original obre un fitxer enllaçat amb l’aplicació per defecte del sistema per al seu tipus; desactivat, una imatge ràster enllaçada s’obre a Loloshop si està instal·lat.
+ 	A file saved by an older Illostrator version opens with [Converted] after its name, and Save asks where to save it; off, Save replaces the file.	Un fitxer desat per una versió anterior de Illostrator s’obre amb [Converted] després del nom, i Desa pregunta on desar-lo; desactivat, Desa substitueix el fitxer.
+ 	Illostrator files and templates are saved compressed, so they are smaller, unless a save says otherwise; saves for versions that cannot open compressed files stay uncompressed.	Els fitxers i les plantilles de Illostrator es desen comprimits, i ocupen menys, tret que un desament indiqui el contrari; el que es desa per a versions que no obren fitxers comprimits queda sense comprimir.
+ 	Copy and Cut also give other apps SVG code of the art; on the desktop, the code is not copied as text when the art embeds more than 1 MiB of images.	Copia i Retalla també donen a altres aplicacions el codi SVG del dibuix; a l’escriptori, el codi no es copia com a text quan el dibuix incrusta més d’1 MiB d’imatges.
 diff --git a/crates/ui-egui/src/i18n/cs.tsv b/crates/ui-egui/src/i18n/cs.tsv
-index 4a9443a2d..f8867b1cf 100644
+index 0801c756c0..50581a4ae6 100644
 --- a/crates/ui-egui/src/i18n/cs.tsv
 +++ b/crates/ui-egui/src/i18n/cs.tsv
-@@ -2448,8 +2448,8 @@ digits	Malayalam	Malajálamské
+@@ -2609,8 +2609,8 @@ digits	Malayalam	Malajálamské
  
  # Dialogs
  	Graphics: {adapter}	Grafika: {adapter}
@@ -345,11 +431,20 @@ index 4a9443a2d..f8867b1cf 100644
  	Version {version} — open-source vector illustration in pure Rust.	Verze {version} — open-source vektorová ilustrace v čistém Rustu.
  	Align to Page	Zarovnat ke stránce
  	Smooth Color	Plynulá barva
+@@ -4981,7 +4981,7 @@ font-technology	Variable	Variabilní
+ 	Linked pages show the file's own text.	Propojené stránky zobrazují vlastní text souboru.
+ 	When a linked file changes, Automatically reads it again, Ask When Modified asks you first, and Manually leaves it and shows a note in the status bar.	Když se propojený soubor změní, Automaticky ho načte znovu, Při změně se zeptat se vás nejdřív zeptá a Ručně ho nechá být a zobrazí upozornění ve stavovém řádku.
+ 	On the desktop, the folder New from Template… and Save as Template… start in; leave it blank for Illostrator Templates in your documents folder.	V desktopové verzi složka, ve které začínají Nový ze šablony… a Uložit jako šablonu…; nechte ji prázdnou pro Illostrator Templates ve vaší složce dokumentů.
+-	Edit Original opens a linked file in the system's default app for its type; off, a linked raster image opens in PhotoCraft where it is installed.	Upravit originál otevře propojený soubor ve výchozí aplikaci systému pro jeho typ; při vypnutí se propojený rastrový obraz otevře v PhotoCraftu, pokud je nainstalován.
++	Edit Original opens a linked file in the system's default app for its type; off, a linked raster image opens in Loloshop where it is installed.	Upravit originál otevře propojený soubor ve výchozí aplikaci systému pro jeho typ; při vypnutí se propojený rastrový obraz otevře v Loloshopu, pokud je nainstalován.
+ 	A file saved by an older Illostrator version opens with [Converted] after its name, and Save asks where to save it; off, Save replaces the file.	Soubor uložený starší verzí Illostratoru se otevře s [Converted] za názvem a Uložit se zeptá, kam ho uložit; při vypnutí Uložit soubor nahradí.
+ 	Illostrator files and templates are saved compressed, so they are smaller, unless a save says otherwise; saves for versions that cannot open compressed files stay uncompressed.	Soubory a šablony Illostratoru se ukládají komprimované, a proto menší, pokud uložení neurčí jinak; uložení pro verze, které komprimované soubory neotevřou, zůstávají nekomprimovaná.
+ 	Copy and Cut also give other apps SVG code of the art; on the desktop, the code is not copied as text when the art embeds more than 1 MiB of images.	Kopírovat a Vyjmout předají ostatním aplikacím i kód SVG kresby; na desktopu se kód nekopíruje jako text, když kresba vkládá obrazy o více než 1 MiB.
 diff --git a/crates/ui-egui/src/i18n/da.tsv b/crates/ui-egui/src/i18n/da.tsv
-index 0537335c5..909286c21 100644
+index 3f4c1fade8..e28a9a1018 100644
 --- a/crates/ui-egui/src/i18n/da.tsv
 +++ b/crates/ui-egui/src/i18n/da.tsv
-@@ -4937,8 +4937,8 @@ digits	Malayalam	Malayalam
+@@ -5266,8 +5266,8 @@ digits	Malayalam	Malayalam
  	Select All Bound Objects	Markér alle bundne objekter
  	Multiple objects	Flere objekter
  	Graphics: {adapter}	Grafik: {adapter}
@@ -360,11 +455,20 @@ index 0537335c5..909286c21 100644
  	Version {version} — open-source vector illustration in pure Rust.	Version {version} — open source-vektorillustration i ren Rust.
  	Align to Page	Justér til side
  	Smooth Color	Jævn farve
+@@ -7541,7 +7541,7 @@ font-technology	Variable	Variable
+ 	Linked pages show the file's own text.	Linkede sider viser filens egen tekst.
+ 	When a linked file changes, Automatically reads it again, Ask When Modified asks you first, and Manually leaves it and shows a note in the status bar.	Når en linket fil ændres, læser Automatisk den igen, Spørg ved ændringer spørger dig først, og Manuelt lader den være og viser en besked i statuslinjen.
+ 	On the desktop, the folder New from Template… and Save as Template… start in; leave it blank for Illostrator Templates in your documents folder.	I desktopversionen den mappe, Ny fra skabelon… og Gem som skabelon… starter i; lad den stå tom for Illostrator Templates i din dokumentmappe.
+-	Edit Original opens a linked file in the system's default app for its type; off, a linked raster image opens in PhotoCraft where it is installed.	Redigér original åbner en linket fil i systemets standardapp for dens type; slået fra åbnes et linket rasterbillede i PhotoCraft, hvis det er installeret.
++	Edit Original opens a linked file in the system's default app for its type; off, a linked raster image opens in Loloshop where it is installed.	Redigér original åbner en linket fil i systemets standardapp for dens type; slået fra åbnes et linket rasterbillede i Loloshop, hvis det er installeret.
+ 	A file saved by an older Illostrator version opens with [Converted] after its name, and Save asks where to save it; off, Save replaces the file.	En fil gemt af en ældre Illostrator-version åbnes med [Converted] efter navnet, og Gem spørger, hvor den skal gemmes; slået fra erstatter Gem filen.
+ 	Illostrator files and templates are saved compressed, so they are smaller, unless a save says otherwise; saves for versions that cannot open compressed files stay uncompressed.	Illostrator-filer og -skabeloner gemmes komprimeret og fylder derfor mindre, medmindre en gemning angiver andet; gemninger til versioner, der ikke kan åbne komprimerede filer, forbliver ukomprimerede.
+ 	Copy and Cut also give other apps SVG code of the art; on the desktop, the code is not copied as text when the art embeds more than 1 MiB of images.	Kopiér og Klip giver også andre apps tegningens SVG-kode; på skrivebordet kopieres koden ikke som tekst, når tegningen indlejrer mere end 1 MiB billeder.
 diff --git a/crates/ui-egui/src/i18n/de.tsv b/crates/ui-egui/src/i18n/de.tsv
-index 20dbe4f39..b0b3f24a0 100644
+index cab94d33b7..3ab36af118 100644
 --- a/crates/ui-egui/src/i18n/de.tsv
 +++ b/crates/ui-egui/src/i18n/de.tsv
-@@ -2553,7 +2553,7 @@ file-filter	Templates	Vorlagen
+@@ -2760,7 +2760,7 @@ file-filter	Templates	Vorlagen
  	Paragraph Style Options	Absatzformatoptionen
  	Paragraph Styles	Absatzformate
  	Paragraph Symbol	Absatzmarke
@@ -373,11 +477,27 @@ index 20dbe4f39..b0b3f24a0 100644
  	Password	Kennwort
  	Paste	Einfügen
  	Paste in Back	Dahinter einfügen
+@@ -3457,7 +3457,7 @@ digits	Malayalam	Malayalam
+ 	Linked pages show the file's own text.	Verknüpfte Seiten zeigen den Text der Datei selbst.
+ 	When a linked file changes, Automatically reads it again, Ask When Modified asks you first, and Manually leaves it and shows a note in the status bar.	Ändert sich eine verknüpfte Datei, liest „Automatisch“ sie neu, „Bei Änderung fragen“ fragt Sie zuerst, und „Manuell“ lässt sie unverändert und zeigt einen Hinweis in der Statusleiste.
+ 	On the desktop, the folder New from Template… and Save as Template… start in; leave it blank for Illostrator Templates in your documents folder.	In der Desktop-Version der Ordner, in dem „Neu aus Vorlage…“ und „Als Vorlage speichern…“ beginnen; leer lassen für Illostrator Templates in Ihrem Dokumentordner.
+-	Edit Original opens a linked file in the system's default app for its type; off, a linked raster image opens in PhotoCraft where it is installed.	„Original bearbeiten“ öffnet eine verknüpfte Datei im Standardprogramm des Systems für ihren Typ; ausgeschaltet öffnet sich ein verknüpftes Rasterbild in PhotoCraft, sofern es installiert ist.
++	Edit Original opens a linked file in the system's default app for its type; off, a linked raster image opens in Loloshop where it is installed.	„Original bearbeiten“ öffnet eine verknüpfte Datei im Standardprogramm des Systems für ihren Typ; ausgeschaltet öffnet sich ein verknüpftes Rasterbild in Loloshop, sofern es installiert ist.
+ 	A file saved by an older Illostrator version opens with [Converted] after its name, and Save asks where to save it; off, Save replaces the file.	Eine von einer älteren Illostrator-Version gespeicherte Datei öffnet sich mit [Converted] hinter ihrem Namen, und „Speichern“ fragt nach dem Speicherort; ausgeschaltet ersetzt „Speichern“ die Datei.
+ 	Illostrator files and templates are saved compressed, so they are smaller, unless a save says otherwise; saves for versions that cannot open compressed files stay uncompressed.	Illostrator-Dateien und -Vorlagen werden komprimiert und damit kleiner gespeichert, sofern ein Speichern nichts anderes angibt; was für Versionen gespeichert wird, die keine komprimierten Dateien öffnen, bleibt unkomprimiert.
+ 	Copy and Cut also give other apps SVG code of the art; on the desktop, the code is not copied as text when the art embeds more than 1 MiB of images.	Kopieren und Ausschneiden geben anderen Apps auch den SVG-Code des Bildmaterials; auf dem Desktop wird der Code nicht als Text kopiert, wenn das Bildmaterial mehr als 1 MiB Bilder einbettet.
 diff --git a/crates/ui-egui/src/i18n/el.tsv b/crates/ui-egui/src/i18n/el.tsv
-index 28e5d1c92..1409a3171 100644
+index 78d2d4e324..157797b8e2 100644
 --- a/crates/ui-egui/src/i18n/el.tsv
 +++ b/crates/ui-egui/src/i18n/el.tsv
-@@ -3483,7 +3483,7 @@ theme	Appearance	Εμφάνιση
+@@ -1,5 +1,5 @@
+ # Ελληνικά (el) — Illostrator
+-# Πλήρης αρχικός κατάλογος μεταφράσεων, κοινή ορολογία με το PhotoCraft.
++# Πλήρης αρχικός κατάλογος μεταφράσεων, κοινή ορολογία με το Loloshop.
+ # Original Greek translations from Illostrator English source; context<TAB>source<TAB>translation.
+ # Preserved the 2,183 source entries and added manually drafted Greek interface strings.
+ # Product names and technical format identifiers are intentionally left as-is.
+@@ -3753,7 +3753,7 @@ theme	Appearance	Εμφάνιση
  	Paragraph Style	Στυλ παραγράφου
  	Paragraph Style Options	Επιλογές στυλ παραγράφου
  	Paragraph Symbol	Σύμβολο παραγράφου
@@ -386,7 +506,16 @@ index 28e5d1c92..1409a3171 100644
  	Password	Κωδικός πρόσβασης
  	Paste in Back	Επικόλληση στο πίσω μέρος
  	Paste in Front	Επικόλληση στο μπροστινό μέρος
-@@ -5944,7 +5944,7 @@ digits	Malayalam	Μαλαγιάλαμ
+@@ -4321,7 +4321,7 @@ digits	Malayalam	Μαλαγιάλαμ
+ 	Linked pages show the file's own text.	Οι συνδεδεμένες σελίδες δείχνουν το κείμενο του ίδιου του αρχείου.
+ 	When a linked file changes, Automatically reads it again, Ask When Modified asks you first, and Manually leaves it and shows a note in the status bar.	Όταν αλλάζει ένα συνδεδεμένο αρχείο, το Αυτόματα το διαβάζει ξανά, το Ερώτηση όταν τροποποιηθεί σας ρωτά πρώτα και το Χειροκίνητα το αφήνει ως έχει και δείχνει μια σημείωση στη γραμμή κατάστασης.
+ 	On the desktop, the folder New from Template… and Save as Template… start in; leave it blank for Illostrator Templates in your documents folder.	Στην έκδοση για υπολογιστή, ο φάκελος όπου ξεκινούν το Νέο από πρότυπο… και η Αποθήκευση ως πρότυπο…· αφήστε τον κενό για το Illostrator Templates στον φάκελο εγγράφων σας.
+-	Edit Original opens a linked file in the system's default app for its type; off, a linked raster image opens in PhotoCraft where it is installed.	Η Επεξεργασία πρωτοτύπου ανοίγει ένα συνδεδεμένο αρχείο στην προεπιλεγμένη εφαρμογή του συστήματος για τον τύπο του· όταν είναι ανενεργό, μια συνδεδεμένη εικόνα raster ανοίγει στο PhotoCraft, αν είναι εγκατεστημένο.
++	Edit Original opens a linked file in the system's default app for its type; off, a linked raster image opens in Loloshop where it is installed.	Η Επεξεργασία πρωτοτύπου ανοίγει ένα συνδεδεμένο αρχείο στην προεπιλεγμένη εφαρμογή του συστήματος για τον τύπο του· όταν είναι ανενεργό, μια συνδεδεμένη εικόνα raster ανοίγει στο Loloshop, αν είναι εγκατεστημένο.
+ 	A file saved by an older Illostrator version opens with [Converted] after its name, and Save asks where to save it; off, Save replaces the file.	Ένα αρχείο αποθηκευμένο από παλαιότερη έκδοση του Illostrator ανοίγει με [Converted] μετά το όνομά του, και η Αποθήκευση ρωτά πού να το αποθηκεύσει· όταν είναι ανενεργό, η Αποθήκευση αντικαθιστά το αρχείο.
+ 	Illostrator files and templates are saved compressed, so they are smaller, unless a save says otherwise; saves for versions that cannot open compressed files stay uncompressed.	Τα αρχεία και τα πρότυπα του Illostrator αποθηκεύονται συμπιεσμένα, άρα μικρότερα, εκτός αν μια αποθήκευση ορίζει κάτι άλλο· οι αποθηκεύσεις για εκδόσεις που δεν ανοίγουν συμπιεσμένα αρχεία μένουν ασυμπίεστες.
+ 	Copy and Cut also give other apps SVG code of the art; on the desktop, the code is not copied as text when the art embeds more than 1 MiB of images.	Η Αντιγραφή και η Αποκοπή δίνουν και κώδικα SVG του σχεδίου σε άλλες εφαρμογές· στην επιφάνεια εργασίας ο κώδικας δεν αντιγράφεται ως κείμενο όταν το σχέδιο ενσωματώνει εικόνες άνω του 1 MiB.
+@@ -6534,7 +6534,7 @@ arrowhead	Feather	Φτερό
  	Outlined Text	Κείμενο ως περιγράμματα
  	PRs	Αιτήματα συγχώνευσης
  	Page Cover 1640×624	Εξώφυλλο σελίδας 1640×624
@@ -396,10 +525,10 @@ index 28e5d1c92..1409a3171 100644
  	Pentagram	Πεντάγραμμο
  	Photo Low Fidelity	Φωτογραφία χαμηλής πιστότητας
 diff --git a/crates/ui-egui/src/i18n/es.tsv b/crates/ui-egui/src/i18n/es.tsv
-index 1fed0ba99..85914716a 100644
+index 8250ac1039..c328ecca9f 100644
 --- a/crates/ui-egui/src/i18n/es.tsv
 +++ b/crates/ui-egui/src/i18n/es.tsv
-@@ -2596,7 +2596,7 @@ font-technology	Variable	Variables
+@@ -2800,7 +2800,7 @@ font-technology	Variable	Variables
  	Paragraph Style Options	Opciones de estilo de párrafo
  	Paragraph Styles	Estilos de párrafo
  	Paragraph Symbol	Símbolo de párrafo
@@ -408,11 +537,20 @@ index 1fed0ba99..85914716a 100644
  	Password	Contraseña
  	Paste	Pegar
  	Paste in Back	Pegar detrás
+@@ -3490,7 +3490,7 @@ digits	Malayalam	Malayálam
+ 	Linked pages show the file's own text.	Las páginas vinculadas muestran el texto propio del archivo.
+ 	When a linked file changes, Automatically reads it again, Ask When Modified asks you first, and Manually leaves it and shows a note in the status bar.	Cuando un archivo vinculado cambia, Automáticamente lo vuelve a leer, Preguntar al modificar le pregunta primero, y Manualmente lo deja como está y muestra un aviso en la barra de estado.
+ 	On the desktop, the folder New from Template… and Save as Template… start in; leave it blank for Illostrator Templates in your documents folder.	En la versión de escritorio, la carpeta en la que empiezan Nuevo a partir de plantilla… y Guardar como plantilla…; déjela vacía para Illostrator Templates en su carpeta de documentos.
+-	Edit Original opens a linked file in the system's default app for its type; off, a linked raster image opens in PhotoCraft where it is installed.	Editar original abre un archivo vinculado en la aplicación predeterminada del sistema para su tipo; desactivado, una imagen rasterizada vinculada se abre en PhotoCraft si está instalado.
++	Edit Original opens a linked file in the system's default app for its type; off, a linked raster image opens in Loloshop where it is installed.	Editar original abre un archivo vinculado en la aplicación predeterminada del sistema para su tipo; desactivado, una imagen rasterizada vinculada se abre en Loloshop si está instalado.
+ 	A file saved by an older Illostrator version opens with [Converted] after its name, and Save asks where to save it; off, Save replaces the file.	Un archivo guardado por una versión anterior de Illostrator se abre con [Converted] tras su nombre, y Guardar pregunta dónde guardarlo; desactivado, Guardar reemplaza el archivo.
+ 	Illostrator files and templates are saved compressed, so they are smaller, unless a save says otherwise; saves for versions that cannot open compressed files stay uncompressed.	Los archivos y plantillas de Illostrator se guardan comprimidos, por lo que ocupan menos, salvo que un guardado indique otra cosa; lo que se guarda para versiones que no abren archivos comprimidos queda sin comprimir.
+ 	Copy and Cut also give other apps SVG code of the art; on the desktop, the code is not copied as text when the art embeds more than 1 MiB of images.	Copiar y Cortar también dan a otras aplicaciones el código SVG del dibujo; en el escritorio, el código no se copia como texto cuando el dibujo incrusta más de 1 MiB de imágenes.
 diff --git a/crates/ui-egui/src/i18n/fi.tsv b/crates/ui-egui/src/i18n/fi.tsv
-index d2d12031b..64ee153dc 100644
+index 6add83bf26..0f5c37e243 100644
 --- a/crates/ui-egui/src/i18n/fi.tsv
 +++ b/crates/ui-egui/src/i18n/fi.tsv
-@@ -2407,8 +2407,8 @@ digits	Malayalam	Malajalam
+@@ -2566,8 +2566,8 @@ digits	Malayalam	Malajalam
  	Select All Bound Objects	Valitse kaikki sidotut objektit
  	Multiple objects	Useita objekteja
  	Graphics: {adapter}	Grafiikka: {adapter}
@@ -423,11 +561,20 @@ index d2d12031b..64ee153dc 100644
  	Version {version} — open-source vector illustration in pure Rust.	Versio {version} — avoimen lähdekoodin vektorikuvitusohjelma puhtaalla Rustilla.
  	Align to Page	Tasaa sivuun
  	Smooth Color	Tasainen väri
+@@ -4892,7 +4892,7 @@ font-technology	Variable	Muuttuvat
+ 	Linked pages show the file's own text.	Linkitetyt sivut näyttävät tiedoston oman tekstin.
+ 	When a linked file changes, Automatically reads it again, Ask When Modified asks you first, and Manually leaves it and shows a note in the status bar.	Kun linkitetty tiedosto muuttuu, Automaattisesti lukee sen uudelleen, Kysy, kun muokattu kysyy ensin, ja Manuaalisesti jättää sen ennalleen ja näyttää ilmoituksen tilarivillä.
+ 	On the desktop, the folder New from Template… and Save as Template… start in; leave it blank for Illostrator Templates in your documents folder.	Työpöytäversiossa kansio, josta Uusi mallipohjasta… ja Tallenna mallipohjana… alkavat; jätä tyhjäksi, niin käytetään asiakirjakansiosi Illostrator Templates -kansiota.
+-	Edit Original opens a linked file in the system's default app for its type; off, a linked raster image opens in PhotoCraft where it is installed.	Muokkaa alkuperäistä avaa linkitetyn tiedoston järjestelmän oletussovelluksessa sen tyypin mukaan; pois päältä linkitetty rasterikuva avautuu PhotoCraftissa, jos se on asennettu.
++	Edit Original opens a linked file in the system's default app for its type; off, a linked raster image opens in Loloshop where it is installed.	Muokkaa alkuperäistä avaa linkitetyn tiedoston järjestelmän oletussovelluksessa sen tyypin mukaan; pois päältä linkitetty rasterikuva avautuu Loloshopissa, jos se on asennettu.
+ 	A file saved by an older Illostrator version opens with [Converted] after its name, and Save asks where to save it; off, Save replaces the file.	Illostratorin vanhemmalla versiolla tallennettu tiedosto avautuu nimensä perässä [Converted], ja Tallenna kysyy tallennuspaikan; pois päältä Tallenna korvaa tiedoston.
+ 	Illostrator files and templates are saved compressed, so they are smaller, unless a save says otherwise; saves for versions that cannot open compressed files stay uncompressed.	Illostrator-tiedostot ja -mallipohjat tallennetaan pakattuina, jolloin ne ovat pienempiä, ellei tallennus määrää toisin; tallennukset versioille, jotka eivät avaa pakattuja tiedostoja, jäävät pakkaamattomiksi.
+ 	Copy and Cut also give other apps SVG code of the art; on the desktop, the code is not copied as text when the art embeds more than 1 MiB of images.	Kopioi ja Leikkaa antavat muille sovelluksille myös piirroksen SVG-koodin; työpöydällä koodia ei kopioida tekstinä, kun piirros upottaa yli 1 MiB kuvia.
 diff --git a/crates/ui-egui/src/i18n/fr.tsv b/crates/ui-egui/src/i18n/fr.tsv
-index 73b960e42..4a3427800 100644
+index 0f8972a289..d422cda320 100644
 --- a/crates/ui-egui/src/i18n/fr.tsv
 +++ b/crates/ui-egui/src/i18n/fr.tsv
-@@ -2584,7 +2584,7 @@ font-technology	Variable	Variables
+@@ -2788,7 +2788,7 @@ font-technology	Variable	Variables
  	Paragraph Style Options	Options de style de paragraphe
  	Paragraph Styles	Styles de paragraphe
  	Paragraph Symbol	Symbole de paragraphe
@@ -436,7 +583,16 @@ index 73b960e42..4a3427800 100644
  	Password	Mot de passe
  	Paste	Coller
  	Paste in Back	Coller derrière
-@@ -6187,7 +6187,7 @@ lighting	Light	Lumière
+@@ -3478,7 +3478,7 @@ digits	Malayalam	Malayalam
+ 	Linked pages show the file's own text.	Les pages liées affichent le texte propre au fichier.
+ 	When a linked file changes, Automatically reads it again, Ask When Modified asks you first, and Manually leaves it and shows a note in the status bar.	Quand un fichier lié change, Automatiquement le relit, Demander en cas de modification vous le demande d’abord, et Manuellement le laisse tel quel avec une note dans la barre d’état.
+ 	On the desktop, the folder New from Template… and Save as Template… start in; leave it blank for Illostrator Templates in your documents folder.	Dans la version de bureau, Nouveau d’après un modèle… et Enregistrer comme modèle… s’ouvrent dans ce dossier. Laissez-le vide pour Illostrator Templates dans votre dossier de documents.
+-	Edit Original opens a linked file in the system's default app for its type; off, a linked raster image opens in PhotoCraft where it is installed.	Modifier l’original ouvre un fichier lié dans l’application par défaut du système pour son type. Désactivée, une image matricielle liée s’ouvre dans PhotoCraft s’il est installé.
++	Edit Original opens a linked file in the system's default app for its type; off, a linked raster image opens in Loloshop where it is installed.	Modifier l’original ouvre un fichier lié dans l’application par défaut du système pour son type. Désactivée, une image matricielle liée s’ouvre dans Loloshop s’il est installé.
+ 	A file saved by an older Illostrator version opens with [Converted] after its name, and Save asks where to save it; off, Save replaces the file.	Un fichier enregistré par une ancienne version de Illostrator s’ouvre avec [Converted] après son nom, et Enregistrer demande où l’enregistrer. Désactivée, Enregistrer remplace le fichier.
+ 	Illostrator files and templates are saved compressed, so they are smaller, unless a save says otherwise; saves for versions that cannot open compressed files stay uncompressed.	Les fichiers et modèles Illostrator sont enregistrés compressés, donc plus petits, sauf si un enregistrement en décide autrement. Ceux enregistrés pour des versions qui n’ouvrent pas les fichiers compressés restent non compressés.
+ 	Copy and Cut also give other apps SVG code of the art; on the desktop, the code is not copied as text when the art embeds more than 1 MiB of images.	Copier et Couper donnent aussi aux autres applications le code SVG de l’illustration. Sur ordinateur, le code n’est pas copié comme texte quand l’illustration incorpore plus de 1 Mio d’images.
+@@ -6777,7 +6777,7 @@ arrowhead	Feather	Empennage
  	PDF/X-4:2010	PDF/X-4:2010
  	PRs	PR
  	Page Cover 1640×624	Couverture de page 1640×624
@@ -445,11 +601,44 @@ index 73b960e42..4a3427800 100644
  	Pattern Swatches	Nuances de motif
  	Pen	Plume
  	Pentagram	Pentagramme
+diff --git a/crates/ui-egui/src/i18n/gu.tsv b/crates/ui-egui/src/i18n/gu.tsv
+index 60f51369a1..a9374e9d09 100644
+--- a/crates/ui-egui/src/i18n/gu.tsv
++++ b/crates/ui-egui/src/i18n/gu.tsv
+@@ -3540,7 +3540,7 @@ arrowhead	Feather	પીંછું
+ 	Linked pages show the file's own text.	લિંક કરેલાં પેજ ફાઇલનું પોતાનું ટેક્સ્ટ બતાવે છે.
+ 	When a linked file changes, Automatically reads it again, Ask When Modified asks you first, and Manually leaves it and shows a note in the status bar.	લિંક કરેલી ફાઇલ બદલાય ત્યારે, આપમેળે તેને ફરીથી વાંચે છે, ફેરફાર થાય ત્યારે પૂછો પહેલાં તમને પૂછે છે, અને જાતે તેને એમ જ રહેવા દે છે અને સ્ટેટસ બારમાં નોંધ બતાવે છે.
+ 	On the desktop, the folder New from Template… and Save as Template… start in; leave it blank for Illostrator Templates in your documents folder.	ડેસ્કટોપ સંસ્કરણમાં, જે ફોલ્ડરમાં ટેમ્પ્લેટમાંથી નવું… અને ટેમ્પ્લેટ તરીકે સાચવો… શરૂ થાય છે; તમારા દસ્તાવેજ ફોલ્ડરમાંના Illostrator Templates માટે તેને ખાલી છોડો.
+-	Edit Original opens a linked file in the system's default app for its type; off, a linked raster image opens in PhotoCraft where it is installed.	મૂળ સંપાદિત કરો લિંક કરેલી ફાઇલને તેના પ્રકાર માટેની સિસ્ટમની ડિફૉલ્ટ ઍપમાં ખોલે છે; બંધ હોય ત્યારે, લિંક કરેલી રાસ્ટર છબી PhotoCraft ઇન્સ્ટોલ હોય તો તેમાં ખૂલે છે.
++	Edit Original opens a linked file in the system's default app for its type; off, a linked raster image opens in Loloshop where it is installed.	મૂળ સંપાદિત કરો લિંક કરેલી ફાઇલને તેના પ્રકાર માટેની સિસ્ટમની ડિફૉલ્ટ ઍપમાં ખોલે છે; બંધ હોય ત્યારે, લિંક કરેલી રાસ્ટર છબી Loloshop ઇન્સ્ટોલ હોય તો તેમાં ખૂલે છે.
+ 	A file saved by an older Illostrator version opens with [Converted] after its name, and Save asks where to save it; off, Save replaces the file.	Illostrator ના જૂના સંસ્કરણથી સાચવેલી ફાઇલ તેના નામ પછી [Converted] સાથે ખૂલે છે, અને સાચવો પૂછે છે કે તેને ક્યાં સાચવવી; બંધ હોય ત્યારે, સાચવો ફાઇલને બદલી નાખે છે.
+ 	Illostrator files and templates are saved compressed, so they are smaller, unless a save says otherwise; saves for versions that cannot open compressed files stay uncompressed.	સાચવતી વખતે બીજું કંઈ જણાવ્યું ન હોય તો, Illostrator ફાઇલો અને ટેમ્પ્લેટ સંકુચિત રીતે સચવાય છે, તેથી નાની હોય છે; સંકુચિત ફાઇલો ન ખોલી શકતાં સંસ્કરણો માટેના સેવ સંકુચિત થતા નથી.
+ 	Copy and Cut also give other apps SVG code of the art; on the desktop, the code is not copied as text when the art embeds more than 1 MiB of images.	નકલ અને કાપો બીજી એપ્સને આર્ટનો SVG કોડ પણ આપે છે; ડેસ્કટોપ પર, આર્ટમાં 1 MiB કરતાં વધુ છબીઓ જડેલી હોય ત્યારે કોડ ટેક્સ્ટ તરીકે નકલ થતો નથી.
+diff --git a/crates/ui-egui/src/i18n/hi.tsv b/crates/ui-egui/src/i18n/hi.tsv
+index 51c74d2f0a..2735a74870 100644
+--- a/crates/ui-egui/src/i18n/hi.tsv
++++ b/crates/ui-egui/src/i18n/hi.tsv
+@@ -1,5 +1,5 @@
+ # Hindi (hi). context <TAB> English source <TAB> Hindi translation.
+-# Drafted from Illostrator's English labels; shared terms reuse PhotoCraft's clean-room Hindi catalog.
++# Drafted from Illostrator's English labels; shared terms reuse Loloshop's clean-room Hindi catalog.
+ # Remaining drafts used the local Argos English-Hindi 1.1 model with agent terminology corrections.
+ # No proprietary localization resources were consulted. Native-speaker review is pending.
+ # Product names, file extensions, keyboard keys, units and placeholders stay unchanged.
+@@ -4873,7 +4873,7 @@ arrowhead	Feather	पंख
+ 	Linked pages show the file's own text.	लिंक किए गए पृष्ठ फ़ाइल का अपना टेक्स्ट दिखाते हैं।
+ 	When a linked file changes, Automatically reads it again, Ask When Modified asks you first, and Manually leaves it and shows a note in the status bar.	जब कोई लिंक की गई फ़ाइल बदलती है, अपने-आप उसे फिर से पढ़ता है, बदलाव होने पर पूछें पहले आपसे पूछता है, व मैन्युअल उसे वैसे ही छोड़कर स्टेटस बार में एक नोट दिखाता है।
+ 	On the desktop, the folder New from Template… and Save as Template… start in; leave it blank for Illostrator Templates in your documents folder.	डेस्कटॉप संस्करण में, वह फ़ोल्डर जिसमें टेम्पलेट से नया… व टेम्पलेट के रूप में सेव करें… शुरू होते हैं; अपने डॉक्यूमेंट फ़ोल्डर में Illostrator Templates के लिए इसे खाली छोड़ें।
+-	Edit Original opens a linked file in the system's default app for its type; off, a linked raster image opens in PhotoCraft where it is installed.	मूल एडिट करें लिंक की गई फ़ाइल को उसके प्रकार के लिए सिस्टम के डिफ़ॉल्ट ऐप में खोलता है; बंद होने पर, लिंक की गई रास्टर इमेज PhotoCraft इंस्टॉल होने पर उसमें खुलती है।
++	Edit Original opens a linked file in the system's default app for its type; off, a linked raster image opens in Loloshop where it is installed.	मूल एडिट करें लिंक की गई फ़ाइल को उसके प्रकार के लिए सिस्टम के डिफ़ॉल्ट ऐप में खोलता है; बंद होने पर, लिंक की गई रास्टर इमेज Loloshop इंस्टॉल होने पर उसमें खुलती है।
+ 	A file saved by an older Illostrator version opens with [Converted] after its name, and Save asks where to save it; off, Save replaces the file.	Illostrator के पुराने संस्करण से सेव की गई फ़ाइल अपने नाम के बाद [Converted] के साथ खुलती है, व सेव पूछता है कि उसे कहाँ सेव करें; बंद होने पर, सेव फ़ाइल को बदल देता है।
+ 	Illostrator files and templates are saved compressed, so they are smaller, unless a save says otherwise; saves for versions that cannot open compressed files stay uncompressed.	जब तक कोई सेव कुछ और न कहे, Illostrator फ़ाइलें व टेम्पलेट्स कंप्रेस करके सेव होते हैं, इसलिए छोटे होते हैं; कंप्रेस फ़ाइलें न खोल पाने वाले संस्करणों के लिए सेव बिना कंप्रेस रहते हैं।
+ 	Copy and Cut also give other apps SVG code of the art; on the desktop, the code is not copied as text when the art embeds more than 1 MiB of images.	कॉपी करें और काटें दूसरे ऐप्स को आर्ट का SVG कोड भी देते हैं; डेस्कटॉप पर, आर्ट में 1 MiB से अधिक इमेज एम्बेड होने पर कोड टेक्स्ट के रूप में कॉपी नहीं होता।
 diff --git a/crates/ui-egui/src/i18n/hu.tsv b/crates/ui-egui/src/i18n/hu.tsv
-index bdbaf290a..48201c235 100644
+index 1bfb1f1eaf..efd9bca604 100644
 --- a/crates/ui-egui/src/i18n/hu.tsv
 +++ b/crates/ui-egui/src/i18n/hu.tsv
-@@ -3088,8 +3088,8 @@ file-filter	Templates	Sablonok
+@@ -3289,8 +3289,8 @@ file-filter	Templates	Sablonok
  	Paragraph Style Options	Bekezdésstílus beállításai
  	Paragraph Styles	Bekezdésstílusok
  	Paragraph Symbol	Bekezdésjel
@@ -460,11 +649,20 @@ index bdbaf290a..48201c235 100644
  	Password	Jelszó
  	Paste	Beillesztés
  	Paste in Back	Beillesztés mögé
+@@ -4080,7 +4080,7 @@ mark-style	Japanese	Japán
+ 	Linked pages show the file's own text.	A csatolt oldalak a fájl saját szövegét mutatják.
+ 	When a linked file changes, Automatically reads it again, Ask When Modified asks you first, and Manually leaves it and shows a note in the status bar.	Ha egy csatolt fájl megváltozik, az Automatikusan újra beolvassa, a Kérdés módosításkor előbb rákérdez, a Kézzel pedig változatlanul hagyja, és megjegyzést mutat az állapotsoron.
+ 	On the desktop, the folder New from Template… and Save as Template… start in; leave it blank for Illostrator Templates in your documents folder.	Az asztali változatban a mappa, amelyből az Új sablonból… és a Mentés sablonként… indul; hagyja üresen a dokumentumok mappájában lévő Illostrator Templates mappához.
+-	Edit Original opens a linked file in the system's default app for its type; off, a linked raster image opens in PhotoCraft where it is installed.	Az Eredeti szerkesztése a csatolt fájlt a rendszer adott típushoz tartozó alapértelmezett alkalmazásában nyitja meg; kikapcsolva a csatolt raszterkép a PhotoCraftban nyílik meg, ha telepítve van.
++	Edit Original opens a linked file in the system's default app for its type; off, a linked raster image opens in Loloshop where it is installed.	Az Eredeti szerkesztése a csatolt fájlt a rendszer adott típushoz tartozó alapértelmezett alkalmazásában nyitja meg; kikapcsolva a csatolt raszterkép a Loloshopban nyílik meg, ha telepítve van.
+ 	A file saved by an older Illostrator version opens with [Converted] after its name, and Save asks where to save it; off, Save replaces the file.	A Illostrator egy régebbi verziójával mentett fájl a neve után [Converted] jelöléssel nyílik meg, és a Mentés megkérdezi, hova mentse; kikapcsolva a Mentés felülírja a fájlt.
+ 	Illostrator files and templates are saved compressed, so they are smaller, unless a save says otherwise; saves for versions that cannot open compressed files stay uncompressed.	A Illostrator-fájlok és -sablonok tömörítve, így kisebb méretben mentődnek, hacsak a mentés mást nem ad meg; a tömörített fájlokat meg nem nyitó verziókhoz készülő mentések tömörítetlenek maradnak.
+ 	Copy and Cut also give other apps SVG code of the art; on the desktop, the code is not copied as text when the art embeds more than 1 MiB of images.	A Másolás és a Kivágás a grafika SVG-kódját is átadja más alkalmazásoknak; asztali gépen a kód nem másolódik szövegként, ha a grafika 1 MiB-nál több képet ágyaz be.
 diff --git a/crates/ui-egui/src/i18n/id.tsv b/crates/ui-egui/src/i18n/id.tsv
-index bed1cf790..019186688 100644
+index e535bd4f4e..725c095675 100644
 --- a/crates/ui-egui/src/i18n/id.tsv
 +++ b/crates/ui-egui/src/i18n/id.tsv
-@@ -2196,8 +2196,8 @@ digits	Malayalam	Malayalam
+@@ -3142,8 +3142,8 @@ digits	Malayalam	Malayalam
  	Select All Bound Objects	Pilih semua objek terikat
  	Multiple objects	Beberapa objek
  	Graphics: {adapter}	Grafis: {adapter}
@@ -475,11 +673,20 @@ index bed1cf790..019186688 100644
  	Version {version} — open-source vector illustration in pure Rust.	Versi {version} — ilustrasi vektor sumber terbuka dalam Rust murni.
  	Align to Page	Ratakan ke halaman
  	Smooth Color	Warna mulus
+@@ -5405,7 +5405,7 @@ font-technology	Variable	Variabel
+ 	Linked pages show the file's own text.	Halaman tertaut menampilkan teks milik berkas itu sendiri.
+ 	When a linked file changes, Automatically reads it again, Ask When Modified asks you first, and Manually leaves it and shows a note in the status bar.	Saat berkas tertaut berubah, Otomatis membacanya lagi, Tanya saat diubah bertanya dulu kepada Anda, dan Secara manual membiarkannya lalu menampilkan catatan di bilah status.
+ 	On the desktop, the folder New from Template… and Save as Template… start in; leave it blank for Illostrator Templates in your documents folder.	Di versi desktop, folder tempat Baru dari templat… dan Simpan sebagai templat… dimulai; biarkan kosong untuk Illostrator Templates di folder dokumen Anda.
+-	Edit Original opens a linked file in the system's default app for its type; off, a linked raster image opens in PhotoCraft where it is installed.	Edit asli membuka berkas tertaut di aplikasi bawaan sistem untuk jenisnya; jika nonaktif, gambar raster tertaut terbuka di PhotoCraft jika terpasang.
++	Edit Original opens a linked file in the system's default app for its type; off, a linked raster image opens in Loloshop where it is installed.	Edit asli membuka berkas tertaut di aplikasi bawaan sistem untuk jenisnya; jika nonaktif, gambar raster tertaut terbuka di Loloshop jika terpasang.
+ 	A file saved by an older Illostrator version opens with [Converted] after its name, and Save asks where to save it; off, Save replaces the file.	Berkas yang disimpan oleh versi Illostrator lama terbuka dengan [Converted] di belakang namanya, dan Simpan menanyakan tempat menyimpannya; jika nonaktif, Simpan menimpa berkas itu.
+ 	Illostrator files and templates are saved compressed, so they are smaller, unless a save says otherwise; saves for versions that cannot open compressed files stay uncompressed.	Berkas dan templat Illostrator disimpan terkompresi sehingga lebih kecil, kecuali penyimpanan menentukan lain; penyimpanan untuk versi yang tidak bisa membuka berkas terkompresi tetap tidak terkompresi.
+ 	Copy and Cut also give other apps SVG code of the art; on the desktop, the code is not copied as text when the art embeds more than 1 MiB of images.	Salin dan Potong juga memberi aplikasi lain kode SVG dari karya; di desktop, kode tidak disalin sebagai teks jika karya menyematkan gambar lebih dari 1 MiB.
 diff --git a/crates/ui-egui/src/i18n/it.tsv b/crates/ui-egui/src/i18n/it.tsv
-index 7da487ab0..2a7485ecb 100644
+index c4f5536e0f..0ac2ee550e 100644
 --- a/crates/ui-egui/src/i18n/it.tsv
 +++ b/crates/ui-egui/src/i18n/it.tsv
-@@ -2634,7 +2634,7 @@ file-filter	Templates	Modelli
+@@ -2845,7 +2845,7 @@ file-filter	Templates	Modelli
  	Paragraph Style Options	Opzioni stile paragrafo
  	Paragraph Styles	Stili paragrafo
  	Paragraph Symbol	Segno di paragrafo
@@ -488,11 +695,29 @@ index 7da487ab0..2a7485ecb 100644
  	Password	Password
  	Paste	Incolla
  	Paste in Back	Incolla dietro
+@@ -3542,7 +3542,7 @@ digits	Malayalam	Malayalam
+ 	Linked pages show the file's own text.	Le pagine collegate mostrano il testo del file stesso.
+ 	When a linked file changes, Automatically reads it again, Ask When Modified asks you first, and Manually leaves it and shows a note in the status bar.	Quando un file collegato cambia, Automaticamente lo rilegge, Chiedi se modificato te lo chiede prima, e Manualmente lo lascia com’è e mostra un avviso nella barra di stato.
+ 	On the desktop, the folder New from Template… and Save as Template… start in; leave it blank for Illostrator Templates in your documents folder.	Nella versione desktop, la cartella da cui partono Nuovo da modello… e Salva come modello…; lasciala vuota per Illostrator Templates nella tua cartella dei documenti.
+-	Edit Original opens a linked file in the system's default app for its type; off, a linked raster image opens in PhotoCraft where it is installed.	Modifica originale apre un file collegato nell’app predefinita del sistema per il suo tipo; se disattivata, un’immagine raster collegata si apre in PhotoCraft, se installato.
++	Edit Original opens a linked file in the system's default app for its type; off, a linked raster image opens in Loloshop where it is installed.	Modifica originale apre un file collegato nell’app predefinita del sistema per il suo tipo; se disattivata, un’immagine raster collegata si apre in Loloshop, se installato.
+ 	A file saved by an older Illostrator version opens with [Converted] after its name, and Save asks where to save it; off, Save replaces the file.	Un file salvato da una versione precedente di Illostrator si apre con [Converted] dopo il nome, e Salva chiede dove salvarlo; se disattivata, Salva sostituisce il file.
+ 	Illostrator files and templates are saved compressed, so they are smaller, unless a save says otherwise; saves for versions that cannot open compressed files stay uncompressed.	I file e i modelli Illostrator vengono salvati compressi, quindi più piccoli, salvo che un salvataggio indichi altrimenti; i salvataggi per versioni che non aprono file compressi restano non compressi.
+ 	Copy and Cut also give other apps SVG code of the art; on the desktop, the code is not copied as text when the art embeds more than 1 MiB of images.	Copia e Taglia danno anche ad altre app il codice SVG della grafica; sul desktop il codice non viene copiato come testo quando la grafica incorpora più di 1 MiB di immagini.
 diff --git a/crates/ui-egui/src/i18n/ja.tsv b/crates/ui-egui/src/i18n/ja.tsv
-index 7f578f3bd..7d01547cc 100644
+index 45e52bea44..1454365ac7 100644
 --- a/crates/ui-egui/src/i18n/ja.tsv
 +++ b/crates/ui-egui/src/i18n/ja.tsv
-@@ -4170,7 +4170,7 @@ file-filter	Templates	テンプレート
+@@ -3494,7 +3494,7 @@ mark-style	Japanese	日本式
+ 	Linked pages show the file's own text.	リンクしたページにはファイル自体のテキストが表示されます。
+ 	When a linked file changes, Automatically reads it again, Ask When Modified asks you first, and Manually leaves it and shows a note in the status bar.	リンクされたファイルが変更されたとき、自動では読み直し、変更時に確認では先に確認し、手動ではそのままにしてステータスバーにメモを表示します。
+ 	On the desktop, the folder New from Template… and Save as Template… start in; leave it blank for Illostrator Templates in your documents folder.	デスクトップ版で、テンプレートから新規…とテンプレートとして保存…が最初に開くフォルダーです。空欄にすると書類フォルダー内の Illostrator Templates を使います。
+-	Edit Original opens a linked file in the system's default app for its type; off, a linked raster image opens in PhotoCraft where it is installed.	オリジナルを編集で、リンクされたファイルを種類に応じたシステムの既定のアプリで開きます。オフの場合、リンクされたラスター画像はインストールされていれば PhotoCraft で開きます。
++	Edit Original opens a linked file in the system's default app for its type; off, a linked raster image opens in Loloshop where it is installed.	オリジナルを編集で、リンクされたファイルを種類に応じたシステムの既定のアプリで開きます。オフの場合、リンクされたラスター画像はインストールされていれば Loloshop で開きます。
+ 	A file saved by an older Illostrator version opens with [Converted] after its name, and Save asks where to save it; off, Save replaces the file.	古いバージョンの Illostrator で保存されたファイルは名前の後に [Converted] が付いて開き、保存では保存先を確認します。オフの場合、保存でファイルを置き換えます。
+ 	Illostrator files and templates are saved compressed, so they are smaller, unless a save says otherwise; saves for versions that cannot open compressed files stay uncompressed.	Illostrator のファイルとテンプレートは、保存で別の指定がない限り圧縮して小さく保存します。圧縮ファイルを開けないバージョン向けの保存は圧縮しません。
+ 	Copy and Cut also give other apps SVG code of the art; on the desktop, the code is not copied as text when the art embeds more than 1 MiB of images.	コピーと切り取りは、アートの SVG コードも他のアプリに渡します。デスクトップでは、アートに 1 MiB を超える画像が埋め込まれていると、コードはテキストとしてコピーされません。
+@@ -4547,7 +4547,7 @@ file-filter	Templates	テンプレート
  @plural	Packaged {n} file {note} in {folder}|Packaged {n} files {note} in {folder}	{folder} に {n} 個のファイルをパッケージしました{note}
  	Page information	ページ情報
  	Paragraph Style	段落スタイル
@@ -502,10 +727,10 @@ index 7f578f3bd..7d01547cc 100644
  	Phone 390×844	スマートフォン 390×844
  	Place onto a new locked, dimmed template layer below the current layer	現在のレイヤーの下に、ロックされ淡色表示の新規テンプレートレイヤーとして配置
 diff --git a/crates/ui-egui/src/i18n/ka.tsv b/crates/ui-egui/src/i18n/ka.tsv
-index f43ebf6ac..3a163026b 100644
+index 659ee3697c..03a7980013 100644
 --- a/crates/ui-egui/src/i18n/ka.tsv
 +++ b/crates/ui-egui/src/i18n/ka.tsv
-@@ -4367,7 +4367,7 @@ digits	Malayalam	მალაიალამური
+@@ -4526,7 +4526,7 @@ digits	Malayalam	მალაიალამური
  	Select All Bound Objects	ყველა დაკავშირებული ობიექტის მონიშვნა
  	Multiple objects	რამდენიმე ობიექტი
  	Graphics: {adapter}	გრაფიკა: {adapter}
@@ -514,11 +739,29 @@ index f43ebf6ac..3a163026b 100644
  	Version {version} — open-source vector illustration in pure Rust.	ვერსია {version} — ღია კოდის ვექტორული ილუსტრაცია სუფთა Rust-ზე.
  	Align to Page	გვერდზე სწორება
  	Smooth Color	ფერის გლუვი გადასვლა
+@@ -6686,7 +6686,7 @@ font-technology	Variable	ცვლადი
+ 	Linked pages show the file's own text.	მიბმული გვერდები ფაილის საკუთარ ტექსტს აჩვენებს.
+ 	When a linked file changes, Automatically reads it again, Ask When Modified asks you first, and Manually leaves it and shows a note in the status bar.	როცა მიბმული ფაილი იცვლება, „ავტომატურად“ მას ხელახლა კითხულობს, „შეკითხვა ცვლილებისას“ ჯერ გეკითხებათ, „ხელით“ კი უცვლელად ტოვებს და სტატუსის ზოლში შენიშვნას აჩვენებს.
+ 	On the desktop, the folder New from Template… and Save as Template… start in; leave it blank for Illostrator Templates in your documents folder.	დესკტოპის ვერსიაში საქაღალდე, საიდანაც „შაბლონიდან შექმნა…“ და „შაბლონად შენახვა…“ იწყება; დატოვეთ ცარიელი თქვენი დოკუმენტების საქაღალდეში არსებული Illostrator Templates-ისთვის.
+-	Edit Original opens a linked file in the system's default app for its type; off, a linked raster image opens in PhotoCraft where it is installed.	„ორიგინალის რედაქტირება“ მიბმულ ფაილს მისი ტიპისთვის სისტემის ნაგულისხმევ აპში ხსნის; გამორთულისას მიბმული რასტრული გამოსახულება PhotoCraft-ში იხსნება, თუ ის დაინსტალირებულია.
++	Edit Original opens a linked file in the system's default app for its type; off, a linked raster image opens in Loloshop where it is installed.	„ორიგინალის რედაქტირება“ მიბმულ ფაილს მისი ტიპისთვის სისტემის ნაგულისხმევ აპში ხსნის; გამორთულისას მიბმული რასტრული გამოსახულება Loloshop-ში იხსნება, თუ ის დაინსტალირებულია.
+ 	A file saved by an older Illostrator version opens with [Converted] after its name, and Save asks where to save it; off, Save replaces the file.	Illostrator-ის ძველი ვერსიით შენახული ფაილი სახელის შემდეგ [Converted]-ით იხსნება, „შენახვა“ კი გეკითხებათ, სად შეინახოს; გამორთულისას „შენახვა“ ფაილს ცვლის.
+ 	Illostrator files and templates are saved compressed, so they are smaller, unless a save says otherwise; saves for versions that cannot open compressed files stay uncompressed.	Illostrator-ის ფაილები და შაბლონები შეკუმშულად, ანუ უფრო მცირე ზომით ინახება, თუ შენახვა სხვას არ მიუთითებს; შენახვები ვერსიებისთვის, რომლებიც შეკუმშულ ფაილებს ვერ ხსნის, შეუკუმშავი რჩება.
+ 	Copy and Cut also give other apps SVG code of the art; on the desktop, the code is not copied as text when the art embeds more than 1 MiB of images.	კოპირება და ამოჭრა სხვა აპებს ნახატის SVG კოდსაც აძლევს; დესკტოპზე კოდი ტექსტად არ კოპირდება, როცა ნახატში 1 MiB-ზე მეტი სურათია ჩაშენებული.
 diff --git a/crates/ui-egui/src/i18n/ko.tsv b/crates/ui-egui/src/i18n/ko.tsv
-index 988f7341e..b592db81b 100644
+index 5b7eb08ec7..87e3732181 100644
 --- a/crates/ui-egui/src/i18n/ko.tsv
 +++ b/crates/ui-egui/src/i18n/ko.tsv
-@@ -4158,7 +4158,7 @@ file-filter	Templates	템플릿
+@@ -3484,7 +3484,7 @@ mark-style	Japanese	일본식
+ 	Linked pages show the file's own text.	연결된 페이지는 파일 자체의 텍스트를 표시합니다.
+ 	When a linked file changes, Automatically reads it again, Ask When Modified asks you first, and Manually leaves it and shows a note in the status bar.	연결된 파일이 바뀌면 자동으로는 다시 읽고, 수정 시 확인은 먼저 묻고, 수동은 그대로 두고 상태 표시줄에 메모를 표시합니다.
+ 	On the desktop, the folder New from Template… and Save as Template… start in; leave it blank for Illostrator Templates in your documents folder.	데스크톱 버전에서 템플릿에서 새로 만들기…와 템플릿으로 저장…이 처음 여는 폴더입니다. 비워 두면 문서 폴더의 Illostrator Templates를 사용합니다.
+-	Edit Original opens a linked file in the system's default app for its type; off, a linked raster image opens in PhotoCraft where it is installed.	원본 편집은 연결된 파일을 해당 유형에 대한 시스템 기본 앱에서 엽니다. 끄면 연결된 래스터 이미지는 PhotoCraft가 설치되어 있을 때 PhotoCraft에서 열립니다.
++	Edit Original opens a linked file in the system's default app for its type; off, a linked raster image opens in Loloshop where it is installed.	원본 편집은 연결된 파일을 해당 유형에 대한 시스템 기본 앱에서 엽니다. 끄면 연결된 래스터 이미지는 Loloshop가 설치되어 있을 때 Loloshop에서 열립니다.
+ 	A file saved by an older Illostrator version opens with [Converted] after its name, and Save asks where to save it; off, Save replaces the file.	이전 버전의 Illostrator로 저장한 파일은 이름 뒤에 [Converted]가 붙어 열리고, 저장은 저장할 위치를 묻습니다. 끄면 저장이 파일을 바꿉니다.
+ 	Illostrator files and templates are saved compressed, so they are smaller, unless a save says otherwise; saves for versions that cannot open compressed files stay uncompressed.	Illostrator 파일과 템플릿은 저장에서 달리 지정하지 않는 한 압축되어 더 작게 저장됩니다. 압축 파일을 열 수 없는 버전용으로 저장하면 압축하지 않습니다.
+ 	Copy and Cut also give other apps SVG code of the art; on the desktop, the code is not copied as text when the art embeds more than 1 MiB of images.	복사와 잘라내기는 아트의 SVG 코드도 다른 앱에 전달합니다. 데스크톱에서는 아트에 1 MiB가 넘는 이미지가 포함되면 코드가 텍스트로 복사되지 않습니다.
+@@ -4537,7 +4537,7 @@ file-filter	Templates	템플릿
  @plural	Packaged {n} file {note} in {folder}|Packaged {n} files {note} in {folder}	{folder}에 파일 {n}개를 패키지했습니다 {note}
  	Page information	페이지 정보
  	Paragraph Style	단락 스타일
@@ -528,10 +771,10 @@ index 988f7341e..b592db81b 100644
  	Phone 390×844	휴대폰 390×844
  	Place onto a new locked, dimmed template layer below the current layer	현재 레이어 아래의 잠기고 흐리게 처리된 새 템플릿 레이어에 배치
 diff --git a/crates/ui-egui/src/i18n/nl.tsv b/crates/ui-egui/src/i18n/nl.tsv
-index 656ca1f3b..0b70832db 100644
+index a6aa07c8a4..cef6e9d9dc 100644
 --- a/crates/ui-egui/src/i18n/nl.tsv
 +++ b/crates/ui-egui/src/i18n/nl.tsv
-@@ -2811,8 +2811,8 @@ digits	Malayalam	Malayalam
+@@ -3127,8 +3127,8 @@ digits	Malayalam	Malayalam
  	Select All Bound Objects	Alle gekoppelde objecten selecteren
  	Multiple objects	Meerdere objecten
  	Graphics: {adapter}	Grafisch: {adapter}
@@ -542,11 +785,20 @@ index 656ca1f3b..0b70832db 100644
  	Version {version} — open-source vector illustration in pure Rust.	Versie {version} — open-source vectorillustratie in pure Rust.
  	Align to Page	Uitlijnen op pagina
  	Smooth Color	Vloeiende kleur
+@@ -5403,7 +5403,7 @@ font-technology	Variable	Variabel
+ 	Linked pages show the file's own text.	Gekoppelde pagina's tonen de eigen tekst van het bestand.
+ 	When a linked file changes, Automatically reads it again, Ask When Modified asks you first, and Manually leaves it and shows a note in the status bar.	Als een gekoppeld bestand verandert, leest Automatisch het opnieuw, vraagt Vragen bij wijziging het u eerst, en laat Handmatig het zoals het is met een melding in de statusbalk.
+ 	On the desktop, the folder New from Template… and Save as Template… start in; leave it blank for Illostrator Templates in your documents folder.	In de desktopversie de map waarin Nieuw van sjabloon… en Opslaan als sjabloon… beginnen; laat leeg voor Illostrator Templates in uw documentenmap.
+-	Edit Original opens a linked file in the system's default app for its type; off, a linked raster image opens in PhotoCraft where it is installed.	Origineel bewerken opent een gekoppeld bestand in de standaardapp van het systeem voor dat type; uit opent een gekoppelde rasterafbeelding in PhotoCraft als dat geïnstalleerd is.
++	Edit Original opens a linked file in the system's default app for its type; off, a linked raster image opens in Loloshop where it is installed.	Origineel bewerken opent een gekoppeld bestand in de standaardapp van het systeem voor dat type; uit opent een gekoppelde rasterafbeelding in Loloshop als dat geïnstalleerd is.
+ 	A file saved by an older Illostrator version opens with [Converted] after its name, and Save asks where to save it; off, Save replaces the file.	Een bestand dat een oudere Illostrator-versie heeft opgeslagen, opent met [Converted] achter de naam, en Opslaan vraagt waar het moet worden opgeslagen; uit vervangt Opslaan het bestand.
+ 	Illostrator files and templates are saved compressed, so they are smaller, unless a save says otherwise; saves for versions that cannot open compressed files stay uncompressed.	Illostrator-bestanden en -sjablonen worden gecomprimeerd en dus kleiner opgeslagen, tenzij een opslag iets anders zegt; wat wordt opgeslagen voor versies die geen gecomprimeerde bestanden openen, blijft ongecomprimeerd.
+ 	Copy and Cut also give other apps SVG code of the art; on the desktop, the code is not copied as text when the art embeds more than 1 MiB of images.	Kopiëren en Knippen geven andere apps ook de SVG-code van de illustratie; op de desktop wordt de code niet als tekst gekopieerd als de illustratie meer dan 1 MiB aan afbeeldingen insluit.
 diff --git a/crates/ui-egui/src/i18n/pl.tsv b/crates/ui-egui/src/i18n/pl.tsv
-index 30b6143ec..33d048998 100644
+index d8bb56853b..277caaecaa 100644
 --- a/crates/ui-egui/src/i18n/pl.tsv
 +++ b/crates/ui-egui/src/i18n/pl.tsv
-@@ -2365,7 +2365,7 @@ digits	Malayalam	Malajalam
+@@ -2524,7 +2524,7 @@ digits	Malayalam	Malajalam
  	Select All Bound Objects	Zaznacz wszystkie powiązane obiekty
  	Multiple objects	Wiele obiektów
  	Graphics: {adapter}	Grafika: {adapter}
@@ -555,11 +807,51 @@ index 30b6143ec..33d048998 100644
  	Version {version} — open-source vector illustration in pure Rust.	Wersja {version} — otwartoźródłowa grafika wektorowa w czystym Ruście.
  	Align to Page	Wyrównaj do strony
  	Smooth Color	Gładki kolor
+@@ -4823,7 +4823,7 @@ font-technology	Variable	Zmienne
+ 	Linked pages show the file's own text.	Połączone strony pokazują własny tekst pliku.
+ 	When a linked file changes, Automatically reads it again, Ask When Modified asks you first, and Manually leaves it and shows a note in the status bar.	Gdy połączony plik się zmieni, Automatycznie wczytuje go ponownie, Pytaj przy modyfikacji najpierw pyta, a Ręcznie zostawia go bez zmian i pokazuje uwagę na pasku stanu.
+ 	On the desktop, the folder New from Template… and Save as Template… start in; leave it blank for Illostrator Templates in your documents folder.	W wersji na komputer folder, w którym zaczynają Nowy z szablonu… i Zapisz jako szablon…; zostaw puste, aby użyć Illostrator Templates w folderze dokumentów.
+-	Edit Original opens a linked file in the system's default app for its type; off, a linked raster image opens in PhotoCraft where it is installed.	Edytuj oryginał otwiera połączony plik w domyślnej aplikacji systemu dla jego typu; po wyłączeniu połączony obraz rastrowy otwiera się w PhotoCraft, jeśli jest zainstalowany.
++	Edit Original opens a linked file in the system's default app for its type; off, a linked raster image opens in Loloshop where it is installed.	Edytuj oryginał otwiera połączony plik w domyślnej aplikacji systemu dla jego typu; po wyłączeniu połączony obraz rastrowy otwiera się w Loloshop, jeśli jest zainstalowany.
+ 	A file saved by an older Illostrator version opens with [Converted] after its name, and Save asks where to save it; off, Save replaces the file.	Plik zapisany starszą wersją Illostrator otwiera się z [Converted] po nazwie, a Zapisz pyta, gdzie go zapisać; po wyłączeniu Zapisz zastępuje plik.
+ 	Illostrator files and templates are saved compressed, so they are smaller, unless a save says otherwise; saves for versions that cannot open compressed files stay uncompressed.	Pliki i szablony Illostrator są zapisywane skompresowane, więc są mniejsze, chyba że zapis stanowi inaczej; zapisy dla wersji, które nie otwierają skompresowanych plików, pozostają nieskompresowane.
+ 	Copy and Cut also give other apps SVG code of the art; on the desktop, the code is not copied as text when the art embeds more than 1 MiB of images.	Kopiuj i Wytnij przekazują innym aplikacjom także kod SVG kompozycji; na komputerze kod nie jest kopiowany jako tekst, gdy kompozycja osadza ponad 1 MiB obrazów.
+diff --git a/crates/ui-egui/src/i18n/pt-br.tsv b/crates/ui-egui/src/i18n/pt-br.tsv
+index ea9f8ca7e7..c5ffeb1dbb 100644
+--- a/crates/ui-egui/src/i18n/pt-br.tsv
++++ b/crates/ui-egui/src/i18n/pt-br.tsv
+@@ -2933,7 +2933,7 @@ digits	Malayalam	Malaiala
+ 	Linked pages show the file's own text.	Páginas vinculadas mostram o próprio texto do arquivo.
+ 	When a linked file changes, Automatically reads it again, Ask When Modified asks you first, and Manually leaves it and shows a note in the status bar.	Quando um arquivo vinculado muda, Automaticamente o lê de novo, Perguntar Quando Modificado pergunta antes, e Manualmente o deixa como está e mostra um aviso na barra de status.
+ 	On the desktop, the folder New from Template… and Save as Template… start in; leave it blank for Illostrator Templates in your documents folder.	Na versão para desktop, a pasta em que Novo a partir de Modelo… e Salvar como Modelo… começam; deixe em branco para Illostrator Templates na sua pasta de documentos.
+-	Edit Original opens a linked file in the system's default app for its type; off, a linked raster image opens in PhotoCraft where it is installed.	Editar Original abre um arquivo vinculado no app padrão do sistema para seu tipo; desativado, uma imagem raster vinculada abre no PhotoCraft quando ele está instalado.
++	Edit Original opens a linked file in the system's default app for its type; off, a linked raster image opens in Loloshop where it is installed.	Editar Original abre um arquivo vinculado no app padrão do sistema para seu tipo; desativado, uma imagem raster vinculada abre no Loloshop quando ele está instalado.
+ 	A file saved by an older Illostrator version opens with [Converted] after its name, and Save asks where to save it; off, Save replaces the file.	Um arquivo salvo por uma versão anterior do Illostrator abre com [Converted] após o nome, e Salvar pergunta onde salvá-lo; desativado, Salvar substitui o arquivo.
+ 	Illostrator files and templates are saved compressed, so they are smaller, unless a save says otherwise; saves for versions that cannot open compressed files stay uncompressed.	Arquivos e modelos do Illostrator são salvos compactados, ficando menores, a menos que um salvamento diga o contrário; salvamentos para versões que não abrem arquivos compactados ficam sem compactação.
+ 	Copy and Cut also give other apps SVG code of the art; on the desktop, the code is not copied as text when the art embeds more than 1 MiB of images.	Copiar e Recortar também dão a outros apps o código SVG da arte; no desktop, o código não é copiado como texto quando a arte incorpora mais de 1 MiB de imagens.
+@@ -5882,7 +5882,7 @@ variable-list-end	{0}, {1}	{0} e {1}
+ @plural	Packaged {n} file {note} in {folder}|Packaged {n} files {note} in {folder}	{n} arquivo empacotado em {folder} {note}|{n} arquivos empacotados em {folder} {note}
+ 	Page information	Informações da página
+ 	Paragraph Style	Estilo de Parágrafo
+-	Part of ArtCraft. MIT OR Apache-2.0. Fonts: Source Sans 3, Inter, JetBrains Mono (OFL). Icons: Lucide (ISC) + Illostrator.	Parte do ArtCraft. MIT OR Apache-2.0. Fontes: Source Sans 3, Inter, JetBrains Mono (OFL). Ícones: Lucide (ISC) + Illostrator.
++	MIT OR Apache-2.0. Fonts: Source Sans 3, Inter, JetBrains Mono (OFL). Icons: Lucide (ISC) + Illostrator.	MIT OR Apache-2.0. Fontes: Source Sans 3, Inter, JetBrains Mono (OFL). Ícones: Lucide (ISC) + Illostrator.
+ 	Perspective grid presets	Predefinidos de grade de perspectiva
+ 	Phone 390×844	Celular 390×844
+ 	Place onto a new locked, dimmed template layer below the current layer	Colocar em uma nova camada de modelo bloqueada e esmaecida abaixo da camada atual
+@@ -8786,7 +8786,7 @@ shape	Open	Aberta
+ swatch	Orange	Laranja
+ swatch	Orange Red	Vermelho-alaranjado
+ 	Overlay Edge	Sobreposição de bordas
+-	Part of ArtCraft. MIT OR Apache-2.0. Fonts: Source Sans 3, Inter, JetBrains Mono, Noto Sans SC (OFL). Icons: Lucide (ISC) + Illostrator.	Parte do ArtCraft. MIT OR Apache-2.0. Fontes: Source Sans 3, Inter, JetBrains Mono, Noto Sans SC (OFL). Ícones: Lucide (ISC) + Illostrator.
++	MIT OR Apache-2.0. Fonts: Source Sans 3, Inter, JetBrains Mono, Noto Sans SC (OFL). Icons: Lucide (ISC) + Illostrator.	MIT OR Apache-2.0. Fontes: Source Sans 3, Inter, JetBrains Mono, Noto Sans SC (OFL). Ícones: Lucide (ISC) + Illostrator.
+ 	Path Length	Comprimento do caminho
+ 	Grid Size	Tamanho da Grade
+ 	Grid Colors	Cores da Grade
 diff --git a/crates/ui-egui/src/i18n/ru.tsv b/crates/ui-egui/src/i18n/ru.tsv
-index ed25d8084..b2a5f892b 100644
+index 1604d95e38..8877c15918 100644
 --- a/crates/ui-egui/src/i18n/ru.tsv
 +++ b/crates/ui-egui/src/i18n/ru.tsv
-@@ -2621,7 +2621,7 @@ file-filter	Templates	Шаблоны
+@@ -2829,7 +2829,7 @@ file-filter	Templates	Шаблоны
  	Paragraph Style Options	Параметры стиля абзаца
  	Paragraph Styles	Стили абзацев
  	Paragraph Symbol	Символ абзаца
@@ -568,11 +860,20 @@ index ed25d8084..b2a5f892b 100644
  	Password	Пароль
  	Paste	Вставить
  	Paste in Back	Вставить позади
+@@ -3523,7 +3523,7 @@ digits	Malayalam	Малаялам
+ 	Linked pages show the file's own text.	Связанные страницы показывают собственный текст файла.
+ 	When a linked file changes, Automatically reads it again, Ask When Modified asks you first, and Manually leaves it and shows a note in the status bar.	Когда связанный файл меняется, «Автоматически» перечитывает его, «Спрашивать при изменении» сначала спрашивает вас, а «Вручную» оставляет его как есть и показывает заметку в строке состояния.
+ 	On the desktop, the folder New from Template… and Save as Template… start in; leave it blank for Illostrator Templates in your documents folder.	В настольной версии папка, с которой начинают «Создать из шаблона…» и «Сохранить как шаблон…»; оставьте пустой для Illostrator Templates в вашей папке документов.
+-	Edit Original opens a linked file in the system's default app for its type; off, a linked raster image opens in PhotoCraft where it is installed.	«Редактировать оригинал» открывает связанный файл в стандартном приложении системы для его типа; если выключено, связанное растровое изображение открывается в PhotoCraft, если он установлен.
++	Edit Original opens a linked file in the system's default app for its type; off, a linked raster image opens in Loloshop where it is installed.	«Редактировать оригинал» открывает связанный файл в стандартном приложении системы для его типа; если выключено, связанное растровое изображение открывается в Loloshop, если он установлен.
+ 	A file saved by an older Illostrator version opens with [Converted] after its name, and Save asks where to save it; off, Save replaces the file.	Файл, сохранённый более старой версией Illostrator, открывается с [Converted] после имени, а «Сохранить» спрашивает, куда его сохранить; если выключено, «Сохранить» заменяет файл.
+ 	Illostrator files and templates are saved compressed, so they are smaller, unless a save says otherwise; saves for versions that cannot open compressed files stay uncompressed.	Файлы и шаблоны Illostrator сохраняются сжатыми и поэтому меньше, если сохранение не указывает иное; сохранения для версий, которые не открывают сжатые файлы, остаются несжатыми.
+ 	Copy and Cut also give other apps SVG code of the art; on the desktop, the code is not copied as text when the art embeds more than 1 MiB of images.	Копировать и Вырезать также передают другим приложениям SVG-код графики; на компьютере код не копируется как текст, если графика встраивает больше 1 МиБ изображений.
 diff --git a/crates/ui-egui/src/i18n/sv.tsv b/crates/ui-egui/src/i18n/sv.tsv
-index 31e2a56f0..4fa1673c9 100644
+index 7a8ec0cee0..7e8171aee3 100644
 --- a/crates/ui-egui/src/i18n/sv.tsv
 +++ b/crates/ui-egui/src/i18n/sv.tsv
-@@ -2528,7 +2528,7 @@ font-technology	Variable	Variabla
+@@ -2727,7 +2727,7 @@ font-technology	Variable	Variabla
  	Paragraph Style Options	Alternativ för styckestil
  	Paragraph Styles	Styckestilar
  	Paragraph Symbol	Styckesymbol
@@ -581,7 +882,16 @@ index 31e2a56f0..4fa1673c9 100644
  	Password	Lösenord
  	Paste	Klistra in
  	Paste in Back	Klistra in bakom
-@@ -6109,7 +6109,7 @@ lighting	Light	Ljus
+@@ -3410,7 +3410,7 @@ digits	Malayalam	Malayalam
+ 	Linked pages show the file's own text.	Länkade sidor visar filens egen text.
+ 	When a linked file changes, Automatically reads it again, Ask When Modified asks you first, and Manually leaves it and shows a note in the status bar.	När en länkad fil ändras läser Automatiskt in den igen, Fråga vid ändring frågar dig först, och Manuellt låter den vara och visar en notis i statusfältet.
+ 	On the desktop, the folder New from Template… and Save as Template… start in; leave it blank for Illostrator Templates in your documents folder.	I skrivbordsversionen mappen som Ny från mall… och Spara som mall… börjar i; lämna tom för Illostrator Templates i din dokumentmapp.
+-	Edit Original opens a linked file in the system's default app for its type; off, a linked raster image opens in PhotoCraft where it is installed.	Redigera original öppnar en länkad fil i systemets standardapp för dess typ; avstängt öppnas en länkad rasterbild i PhotoCraft om det är installerat.
++	Edit Original opens a linked file in the system's default app for its type; off, a linked raster image opens in Loloshop where it is installed.	Redigera original öppnar en länkad fil i systemets standardapp för dess typ; avstängt öppnas en länkad rasterbild i Loloshop om det är installerat.
+ 	A file saved by an older Illostrator version opens with [Converted] after its name, and Save asks where to save it; off, Save replaces the file.	En fil sparad av en äldre Illostrator-version öppnas med [Converted] efter namnet, och Spara frågar var den ska sparas; avstängt ersätter Spara filen.
+ 	Illostrator files and templates are saved compressed, so they are smaller, unless a save says otherwise; saves for versions that cannot open compressed files stay uncompressed.	Illostrator-filer och -mallar sparas komprimerade och blir därmed mindre, om inte en sparning anger annat; sparningar för versioner som inte kan öppna komprimerade filer förblir okomprimerade.
+ 	Copy and Cut also give other apps SVG code of the art; on the desktop, the code is not copied as text when the art embeds more than 1 MiB of images.	Kopiera och Klipp ut ger även andra appar teckningens SVG-kod; på skrivbordet kopieras koden inte som text när teckningen bäddar in mer än 1 MiB bilder.
+@@ -6689,7 +6689,7 @@ arrowhead	Feather	Fjäder
  	PDF/X-4:2010	PDF/X-4:2010
  	PRs	PR:er
  	Page Cover 1640×624	Sidomslag 1640×624
@@ -591,10 +901,10 @@ index 31e2a56f0..4fa1673c9 100644
  	Pen	Penna
  	Pentagram	Pentagram
 diff --git a/crates/ui-egui/src/i18n/tr.tsv b/crates/ui-egui/src/i18n/tr.tsv
-index 206bb08f8..fc609318a 100644
+index 52f718e73f..4dc0f5f110 100644
 --- a/crates/ui-egui/src/i18n/tr.tsv
 +++ b/crates/ui-egui/src/i18n/tr.tsv
-@@ -2368,7 +2368,7 @@ shape	Open	Açık
+@@ -2564,7 +2564,7 @@ shape	Open	Açık
  	Paragraph Style Options	Paragraf Stili Seçenekleri
  	Paragraph Styles	Paragraf Stilleri
  	Paragraph Symbol	Paragraf Sembolü
@@ -603,7 +913,16 @@ index 206bb08f8..fc609318a 100644
  	Password	Şifre
  	Paste	Yapıştır
  	Paste in Back	Arkaya Yapıştır
-@@ -5965,7 +5965,7 @@ lighting	Light	Işık
+@@ -3249,7 +3249,7 @@ digits	Malayalam	Malayalam
+ 	Linked pages show the file's own text.	Bağlı sayfalar dosyanın kendi metnini gösterir.
+ 	When a linked file changes, Automatically reads it again, Ask When Modified asks you first, and Manually leaves it and shows a note in the status bar.	Bağlı bir dosya değiştiğinde Otomatik olarak onu yeniden okur, Değiştirildiğinde Sor önce size sorar, Manuel olarak ise onu olduğu gibi bırakıp durum çubuğunda bir not gösterir.
+ 	On the desktop, the folder New from Template… and Save as Template… start in; leave it blank for Illostrator Templates in your documents folder.	Masaüstü sürümünde Şablondan yeni… ve Şablon Olarak Kaydet… komutlarının başladığı klasör; belgeler klasörünüzdeki Illostrator Templates için boş bırakın.
+-	Edit Original opens a linked file in the system's default app for its type; off, a linked raster image opens in PhotoCraft where it is installed.	Orijinali Düzenle, bağlı bir dosyayı sistemin o tür için varsayılan uygulamasında açar; kapalıyken bağlı bir raster görüntü, kuruluysa PhotoCraft'ta açılır.
++	Edit Original opens a linked file in the system's default app for its type; off, a linked raster image opens in Loloshop where it is installed.	Orijinali Düzenle, bağlı bir dosyayı sistemin o tür için varsayılan uygulamasında açar; kapalıyken bağlı bir raster görüntü, kuruluysa Loloshop'ta açılır.
+ 	A file saved by an older Illostrator version opens with [Converted] after its name, and Save asks where to save it; off, Save replaces the file.	Illostrator'ın eski bir sürümüyle kaydedilmiş bir dosya, adının ardında [Converted] ile açılır ve Kaydet nereye kaydedileceğini sorar; kapalıyken Kaydet dosyanın üzerine yazar.
+ 	Illostrator files and templates are saved compressed, so they are smaller, unless a save says otherwise; saves for versions that cannot open compressed files stay uncompressed.	Illostrator dosyaları ve şablonları, bir kayıt aksini belirtmedikçe sıkıştırılarak ve böylece daha küçük kaydedilir; sıkıştırılmış dosyaları açamayan sürümler için yapılan kayıtlar sıkıştırılmadan kalır.
+ 	Copy and Cut also give other apps SVG code of the art; on the desktop, the code is not copied as text when the art embeds more than 1 MiB of images.	Kopyala ve Kes, çizimin SVG kodunu da diğer uygulamalara verir; masaüstünde, çizim 1 MiB'tan fazla görüntü gömdüğünde kod metin olarak kopyalanmaz.
+@@ -6533,7 +6533,7 @@ arrowhead	Feather	Tüy
  	PDF/X-4:2010	PDF/X-4:2010
  	PRs	PR'ler
  	Page Cover 1640×624	Sayfa Kapağı 1640×624
@@ -613,10 +932,10 @@ index 206bb08f8..fc609318a 100644
  	Pen	Kalem
  	Pentagram	Pentagram
 diff --git a/crates/ui-egui/src/i18n/uk.tsv b/crates/ui-egui/src/i18n/uk.tsv
-index 0be98d11a..37c5cd576 100644
+index b0dedaa3a6..00254df5fd 100644
 --- a/crates/ui-egui/src/i18n/uk.tsv
 +++ b/crates/ui-egui/src/i18n/uk.tsv
-@@ -2626,7 +2626,7 @@ file-filter	Templates	Шаблони
+@@ -2837,7 +2837,7 @@ file-filter	Templates	Шаблони
  	Paragraph Style Options	Параметри стилю абзацу
  	Paragraph Styles	Стилі абзаців
  	Paragraph Symbol	Символ абзацу
@@ -625,11 +944,20 @@ index 0be98d11a..37c5cd576 100644
  	Password	Пароль
  	Paste	Вставити
  	Paste in Back	Вставити позаду
+@@ -3534,7 +3534,7 @@ digits	Malayalam	Малаялам
+ 	Linked pages show the file's own text.	Пов’язані сторінки показують власний текст файлу.
+ 	When a linked file changes, Automatically reads it again, Ask When Modified asks you first, and Manually leaves it and shows a note in the status bar.	Коли пов’язаний файл змінюється, «Автоматично» перечитує його, «Запитувати при зміні» спершу питає вас, а «Вручну» залишає його як є і показує примітку в рядку стану.
+ 	On the desktop, the folder New from Template… and Save as Template… start in; leave it blank for Illostrator Templates in your documents folder.	У настільній версії папка, з якої починають «Створити із шаблону…» і «Зберегти як шаблон…»; залиште порожньою для Illostrator Templates у вашій папці документів.
+-	Edit Original opens a linked file in the system's default app for its type; off, a linked raster image opens in PhotoCraft where it is installed.	«Редагувати оригінал» відкриває пов’язаний файл у стандартній програмі системи для його типу; якщо вимкнено, пов’язане растрове зображення відкривається в PhotoCraft, якщо його встановлено.
++	Edit Original opens a linked file in the system's default app for its type; off, a linked raster image opens in Loloshop where it is installed.	«Редагувати оригінал» відкриває пов’язаний файл у стандартній програмі системи для його типу; якщо вимкнено, пов’язане растрове зображення відкривається в Loloshop, якщо його встановлено.
+ 	A file saved by an older Illostrator version opens with [Converted] after its name, and Save asks where to save it; off, Save replaces the file.	Файл, збережений старішою версією Illostrator, відкривається з [Converted] після назви, а «Зберегти» питає, куди його зберегти; якщо вимкнено, «Зберегти» замінює файл.
+ 	Illostrator files and templates are saved compressed, so they are smaller, unless a save says otherwise; saves for versions that cannot open compressed files stay uncompressed.	Файли та шаблони Illostrator зберігаються стиснутими, тож менші, якщо збереження не вказує інше; збереження для версій, які не відкривають стиснуті файли, лишаються нестиснутими.
+ 	Copy and Cut also give other apps SVG code of the art; on the desktop, the code is not copied as text when the art embeds more than 1 MiB of images.	Копіювати й Вирізати також передають іншим застосункам SVG-код графіки; на комп’ютері код не копіюється як текст, якщо графіка вбудовує понад 1 МіБ зображень.
 diff --git a/crates/ui-egui/src/i18n/vi.tsv b/crates/ui-egui/src/i18n/vi.tsv
-index 05103efd7..538969a57 100644
+index ebcbf17f6c..89c2ca685f 100644
 --- a/crates/ui-egui/src/i18n/vi.tsv
 +++ b/crates/ui-egui/src/i18n/vi.tsv
-@@ -2907,7 +2907,7 @@ digits	Hindi	Hindi
+@@ -3110,7 +3110,7 @@ digits	Hindi	Hindi
  	Paragraph Style Options	Tùy chọn kiểu đoạn văn
  	Paragraph Styles	Kiểu đoạn văn
  	Paragraph Symbol	Ký hiệu đoạn văn
@@ -638,11 +966,20 @@ index 05103efd7..538969a57 100644
  	Password	Mật khẩu
  	Paste	Dán
  	Paste Design	Dán thiết kế
+@@ -3854,7 +3854,7 @@ mark-style	Japanese	Kiểu Nhật
+ 	Linked pages show the file's own text.	Các trang liên kết hiển thị văn bản riêng của tệp.
+ 	When a linked file changes, Automatically reads it again, Ask When Modified asks you first, and Manually leaves it and shows a note in the status bar.	Khi một tệp liên kết thay đổi, Tự động đọc lại nó, Hỏi khi đã sửa đổi hỏi bạn trước, còn Thủ công giữ nguyên và hiện ghi chú trên thanh trạng thái.
+ 	On the desktop, the folder New from Template… and Save as Template… start in; leave it blank for Illostrator Templates in your documents folder.	Trên phiên bản máy tính, thư mục mà Mới từ mẫu… và Lưu thành mẫu… bắt đầu; để trống để dùng Illostrator Templates trong thư mục tài liệu của bạn.
+-	Edit Original opens a linked file in the system's default app for its type; off, a linked raster image opens in PhotoCraft where it is installed.	Chỉnh sửa bản gốc mở tệp liên kết trong ứng dụng mặc định của hệ thống cho loại của nó; khi tắt, ảnh raster liên kết mở trong PhotoCraft nếu đã cài.
++	Edit Original opens a linked file in the system's default app for its type; off, a linked raster image opens in Loloshop where it is installed.	Chỉnh sửa bản gốc mở tệp liên kết trong ứng dụng mặc định của hệ thống cho loại của nó; khi tắt, ảnh raster liên kết mở trong Loloshop nếu đã cài.
+ 	A file saved by an older Illostrator version opens with [Converted] after its name, and Save asks where to save it; off, Save replaces the file.	Tệp được lưu bởi phiên bản Illostrator cũ hơn sẽ mở với [Converted] sau tên, và Lưu hỏi nơi lưu; khi tắt, Lưu thay thế tệp.
+ 	Illostrator files and templates are saved compressed, so they are smaller, unless a save says otherwise; saves for versions that cannot open compressed files stay uncompressed.	Tệp và mẫu Illostrator được lưu ở dạng nén nên nhỏ hơn, trừ khi lần lưu chỉ định khác; các lần lưu cho phiên bản không mở được tệp nén vẫn không nén.
+ 	Copy and Cut also give other apps SVG code of the art; on the desktop, the code is not copied as text when the art embeds more than 1 MiB of images.	Sao chép và Cắt cũng đưa mã SVG của hình cho ứng dụng khác; trên máy tính, mã không được sao chép dưới dạng văn bản khi hình nhúng hơn 1 MiB ảnh.
 diff --git a/crates/ui-egui/src/i18n/zh-hans.tsv b/crates/ui-egui/src/i18n/zh-hans.tsv
-index 17467dd2e..f76cb5845 100644
+index 33458e76a4..ba37870664 100644
 --- a/crates/ui-egui/src/i18n/zh-hans.tsv
 +++ b/crates/ui-egui/src/i18n/zh-hans.tsv
-@@ -2487,7 +2487,7 @@ file-filter	Templates	模板
+@@ -2690,7 +2690,7 @@ file-filter	Templates	模板
  	Paragraph Style Options	段落样式选项
  	Paragraph Styles	段落样式
  	Paragraph Symbol	段落符号
@@ -651,11 +988,29 @@ index 17467dd2e..f76cb5845 100644
  	Password	口令
  	Paste	粘贴
  	Paste in Back	贴在后面
+@@ -3382,7 +3382,7 @@ digits	Malayalam	马拉雅拉姆数字
+ 	Linked pages show the file's own text.	链接的页面显示文件本身的文本。
+ 	When a linked file changes, Automatically reads it again, Ask When Modified asks you first, and Manually leaves it and shows a note in the status bar.	链接文件更改时，“自动”会重新读取，“修改时询问”会先询问你，“手动”则保持不变并在状态栏显示提示。
+ 	On the desktop, the folder New from Template… and Save as Template… start in; leave it blank for Illostrator Templates in your documents folder.	在桌面版中，“从模板新建…”和“存为模板…”打开时所在的文件夹；留空则使用文档文件夹中的 Illostrator Templates。
+-	Edit Original opens a linked file in the system's default app for its type; off, a linked raster image opens in PhotoCraft where it is installed.	“编辑原稿”用系统中该类型的默认应用打开链接文件；关闭此项后，若已安装 PhotoCraft，链接的栅格图像会在 PhotoCraft 中打开。
++	Edit Original opens a linked file in the system's default app for its type; off, a linked raster image opens in Loloshop where it is installed.	“编辑原稿”用系统中该类型的默认应用打开链接文件；关闭此项后，若已安装 Loloshop，链接的栅格图像会在 Loloshop 中打开。
+ 	A file saved by an older Illostrator version opens with [Converted] after its name, and Save asks where to save it; off, Save replaces the file.	由旧版 Illostrator 保存的文件打开时名称后会加上 [Converted]，“保存”会询问保存位置；关闭此项后，“保存”会替换该文件。
+ 	Illostrator files and templates are saved compressed, so they are smaller, unless a save says otherwise; saves for versions that cannot open compressed files stay uncompressed.	除非保存时另有指定，Illostrator 文件和模板以压缩形式保存，因此更小；为无法打开压缩文件的版本保存时不压缩。
+ 	Copy and Cut also give other apps SVG code of the art; on the desktop, the code is not copied as text when the art embeds more than 1 MiB of images.	复制和剪切还会将图稿的 SVG 代码提供给其他应用；在桌面版中，图稿嵌入的图像超过 1 MiB 时，代码不会作为文本复制。
 diff --git a/crates/ui-egui/src/i18n/zh-hant.tsv b/crates/ui-egui/src/i18n/zh-hant.tsv
-index 206da5063..ecc84b315 100644
+index 5e0d95b04f..82261a23f9 100644
 --- a/crates/ui-egui/src/i18n/zh-hant.tsv
 +++ b/crates/ui-egui/src/i18n/zh-hant.tsv
-@@ -3766,7 +3766,7 @@ liquify-list-end	{0}, {1}	{0}和{1}
+@@ -16,7 +16,7 @@
+ # entries the same way. Product and technology names (Illostrator, ArtCraft, SVG, OpenType, CMYK,
+ # Lab ...) and paper sizes (Letter, Tabloid) stay in Latin letters; the trailing "…" of dialog
+ # commands is kept. Full-width punctuation (，。：) inside sentences; half-width parentheses and
+-# the " · " separators as in the English. Terms shared with PhotoCraft use the same words as its
++# the " · " separators as in the English. Terms shared with Loloshop use the same words as its
+ # zh-hant catalog (圖層, 選取, 偏好設定, 混合模式 ...), so the two apps read alike.
+ 	Glowing Edges…	發光邊緣…
+ 	Glowing Edges	發光邊緣
+@@ -4148,7 +4148,7 @@ liquify-list-end	{0}, {1}	{0}和{1}
  	Paragraph Style Options	段落樣式選項
  	Paragraph Styles	段落樣式
  	Paragraph Symbol	段落符號
@@ -664,11 +1019,20 @@ index 206da5063..ecc84b315 100644
  	Password	密碼
  	Paste	貼上
  	Paste in Back	貼至後方
+@@ -4847,7 +4847,7 @@ digits	Malayalam	馬來亞拉姆數字
+ 	Linked pages show the file's own text.	連結的頁面顯示檔案本身的文字。
+ 	When a linked file changes, Automatically reads it again, Ask When Modified asks you first, and Manually leaves it and shows a note in the status bar.	連結的檔案變更時，「自動」會重新讀取，「修改時詢問」會先詢問您，「手動」則保持不變並在狀態列顯示提示。
+ 	On the desktop, the folder New from Template… and Save as Template… start in; leave it blank for Illostrator Templates in your documents folder.	在桌面版中，「從範本新增…」和「另存範本…」開啟時所在的資料夾；留空則使用文件資料夾中的 Illostrator Templates。
+-	Edit Original opens a linked file in the system's default app for its type; off, a linked raster image opens in PhotoCraft where it is installed.	「編輯原稿」以系統中該類型的預設應用程式開啟連結的檔案；關閉此選項時，若已安裝 PhotoCraft，連結的點陣影像會在 PhotoCraft 中開啟。
++	Edit Original opens a linked file in the system's default app for its type; off, a linked raster image opens in Loloshop where it is installed.	「編輯原稿」以系統中該類型的預設應用程式開啟連結的檔案；關閉此選項時，若已安裝 Loloshop，連結的點陣影像會在 Loloshop 中開啟。
+ 	A file saved by an older Illostrator version opens with [Converted] after its name, and Save asks where to save it; off, Save replaces the file.	由舊版 Illostrator 儲存的檔案開啟時名稱後會加上 [Converted]，「儲存」會詢問儲存位置；關閉此選項時，「儲存」會取代該檔案。
+ 	Illostrator files and templates are saved compressed, so they are smaller, unless a save says otherwise; saves for versions that cannot open compressed files stay uncompressed.	除非儲存時另有指定，Illostrator 檔案和範本以壓縮形式儲存，因此較小；為無法開啟壓縮檔的版本儲存時不壓縮。
+ 	Copy and Cut also give other apps SVG code of the art; on the desktop, the code is not copied as text when the art embeds more than 1 MiB of images.	複製和剪下也會將圖稿的 SVG 程式碼提供給其他應用程式；在桌面版中，圖稿內嵌的影像超過 1 MiB 時，程式碼不會以文字複製。
 diff --git a/crates/ui-egui/src/menus/invoke.rs b/crates/ui-egui/src/menus/invoke.rs
-index 845ea7102..7c92d665d 100644
+index b75f523931..63656aa71a 100644
 --- a/crates/ui-egui/src/menus/invoke.rs
 +++ b/crates/ui-egui/src/menus/invoke.rs
-@@ -173,11 +173,6 @@ pub fn invoke(app: &mut VectorcraftApp, id: &str, p: Value) {
+@@ -124,11 +124,6 @@ pub fn invoke(app: &mut VectorcraftApp, id: &str, p: Value) {
      if open_view_dialog(app, id, &p) || open_object_dialog(app, id, &p) {
          return;
      }
@@ -681,11 +1045,11 @@ index 845ea7102..7c92d665d 100644
      // anchors selected (Direct Selection) it sends its params unchanged, and the points align to
      // their own bounds.
 diff --git a/crates/ui-egui/src/menus/run.rs b/crates/ui-egui/src/menus/run.rs
-index b4e1c668a..9f496f9f9 100644
+index 11975b7c24..3cc30f706b 100644
 --- a/crates/ui-egui/src/menus/run.rs
 +++ b/crates/ui-egui/src/menus/run.rs
-@@ -725,7 +725,6 @@ fn run_ui_part7(app: &mut VectorcraftApp, id: &str, p: &Value) -> Option<Result<
-             app.ui.about = true;
+@@ -835,7 +835,6 @@ fn run_ui_part7(app: &mut VectorcraftApp, id: &str, p: &Value) -> Option<Result<
+             crate::credits::open(app);
              Ok(Value::Null)
          }
 -        "help.checkForUpdates" => crate::updates_ui::check(app),
@@ -693,26 +1057,10 @@ index b4e1c668a..9f496f9f9 100644
          "help.copyTroubleshootingInfo" => crate::troubleshooting::copy(app),
          "help.commandPalette" => {
 diff --git a/crates/ui-egui/src/menus/tree.rs b/crates/ui-egui/src/menus/tree.rs
-index bd6581900..9a40ddcbc 100644
+index 735a93b407..3296bc56a5 100644
 --- a/crates/ui-egui/src/menus/tree.rs
 +++ b/crates/ui-egui/src/menus/tree.rs
-@@ -14,13 +14,13 @@ pub fn menu_tree_named(english_names: bool) -> Vec<(&'static str, Vec<Item>)> {
-     let panel = |label: &'static str, id: &'static str| cp(label, "window.panel", json!({ "panel": id, "toggle": true }));
-     vec![
-         (
--            // The application menu: About and Discord only. The in-window bar never shows it (File
-+            // The application menu: About only. The in-window bar never shows it (File
-             // is first there, as in Illustrator); on macOS `native_menu::mac_layout` composes the
-             // App menu from this entry and the other menus (About from Help, Settings from Edit,
-             // Quit from File, Language and Appearance synthesized). It stays first: `from_tree`
-             // gives the first menu the App role.
-             "Illostrator",
--            vec![c("About Illostrator", "help.about"), c("Join Our Discord", "help.discord")],
-+            vec![c("About Illostrator", "help.about")],
-         ),
-         (
-             "File",
-@@ -740,16 +740,10 @@ pub fn menu_tree_named(english_names: bool) -> Vec<(&'static str, Vec<Item>)> {
+@@ -830,16 +830,10 @@ fn built_in_tree(english_names: bool, listed: &Listed) -> Vec<(&'static str, Vec
              vec![
                  c("Search Commands…", "help.commandPalette"),
                  Sep,
@@ -721,216 +1069,125 @@ index bd6581900..9a40ddcbc 100644
 -                c("Illostrator on getartcraft.com", "help.appPage"),
 -                c("Illostrator on GitHub", "help.github"),
 -                Sep,
-                 todos("Illostrator Help…", "F1"),
+                 c("Illostrator Help…", "help.discover"),
                  c("Safe Mode…", "help.safeMode"),
                  c("Copy Troubleshooting Info", "help.copyTroubleshootingInfo"),
                  Sep,
 -                c("Check for Updates…", "help.checkForUpdates"),
-                 c("About Illostrator", "help.about"),
+                 c("About Illostrator", "help.about").role(ItemRole::About).platforms(not_mac()),
              ],
          ),
+@@ -909,7 +903,7 @@ fn not_mac() -> Platforms {
+     Platforms::WINDOWS | Platforms::LINUX | Platforms::WEB
+ }
+ 
+-/// The application menu, shown on macOS only: About and Discord, and the Settings pages, Language
++/// The application menu, shown on macOS only: About, and the Settings pages, Language
+ /// and Appearance the Mac layout places by their roles.
+ fn app_menu() -> Vec<Node> {
+     let settings: Vec<Node> = vectorcraft_engine::cmd::prefscmds::PREF_CATEGORIES
+@@ -928,7 +922,6 @@ fn app_menu() -> Vec<Node> {
+     let mac = Platforms::MAC;
+     vec![
+         c("About Illostrator", "help.about").role(ItemRole::About).platforms(mac),
+-        c("Join Our Discord", "help.discord").platforms(mac),
+         sub("Settings", settings).role(ItemRole::Settings).platforms(mac),
+         sub("Language", language).role(ItemRole::Language).platforms(mac),
+         sub("Appearance", appearance).role(ItemRole::Appearance).platforms(mac),
 diff --git a/crates/ui-egui/src/menus/ui_commands.rs b/crates/ui-egui/src/menus/ui_commands.rs
-index 657f59ba5..02d1f1650 100644
+index 3569127259..69035b068f 100644
 --- a/crates/ui-egui/src/menus/ui_commands.rs
 +++ b/crates/ui-egui/src/menus/ui_commands.rs
-@@ -871,7 +871,6 @@ pub const UI_COMMANDS: &[(&str, &str, &str, &str)] = &[
+@@ -1047,7 +1047,6 @@ pub const UI_COMMANDS: &[(&str, &str, &str, &str)] = &[
          "{} opens the Save PDF dialog; with params = document.exportPdf options written to path (asked when missing; viewAfterSaving opens the file) → {path, bytes, warnings}",
      ),
      ("help.about", "About Illostrator", "", "{}"),
 -    ("help.checkForUpdates", "Check for Updates…", "", "{}"),
      ("help.commandPalette", "Search Commands…", "Cmd+Shift+/", "{}"),
      (
-         "help.safeMode",
-diff --git a/crates/ui-egui/src/palette/search.rs b/crates/ui-egui/src/palette/search.rs
-index 6b570f389..cd523a3e5 100644
---- a/crates/ui-egui/src/palette/search.rs
-+++ b/crates/ui-egui/src/palette/search.rs
-@@ -714,7 +714,7 @@ mod tests {
-         let native_home = |id: &str| native.get(id).map(|(path, _)| path.as_str());
-         assert_eq!(native_home("edit.preferences"), Some("Illostrator › Settings"));
-         assert_eq!(native_home("help.about"), Some("Illostrator"));
--        assert_eq!(native_home("help.discord"), Some("Help"));
-+        assert_eq!(native_home("help.discord"), None, "Illostrator has no Discord item");
-         let c = catalog(Lang::EN, false);
-         let of = |id: &str| c.list.iter().find(|e| e.id == id).and_then(|e| e.home.clone());
-         assert_eq!(of("effect:stylize.roundCorners").as_deref(), Some("Effect › Stylize"));
-diff --git a/crates/ui-egui/src/tests/home.rs b/crates/ui-egui/src/tests/home.rs
-index b9a3d5f9f..922a90e25 100644
---- a/crates/ui-egui/src/tests/home.rs
-+++ b/crates/ui-egui/src/tests/home.rs
-@@ -275,7 +275,7 @@ fn home_scrolls_in_a_short_window() {
-     let has = |texts: &[(String, egui::Rect)], s: &str| texts.iter().any(|(t, _)| t == s);
-     let texts = visible_home_texts(&mut app, &ctx, size, 0.0, vec![]);
-     assert!(has(&texts, "Welcome to Illostrator"), "{texts:?}");
--    assert!(!has(&texts, "Community"), "below the fold at first");
-+    assert!(!has(&texts, "Based on Illustrator"), "below the fold at first");
-     let at = egui::pos2(400.0, 150.0);
-     let wheel = egui::Event::MouseWheel {
-         unit: egui::MouseWheelUnit::Point,
-@@ -289,7 +289,7 @@ fn home_scrolls_in_a_short_window() {
-     for i in 2..40 {
-         texts = visible_home_texts(&mut app, &ctx, size, f64::from(i) * 0.1, vec![]);
-     }
--    assert!(has(&texts, "Community"), "the wheel reaches the bottom: {texts:?}");
-+    assert!(has(&texts, "Based on Illustrator"), "the wheel reaches the bottom: {texts:?}");
-     assert!(!has(&texts, "Welcome to Illostrator"), "the top scrolled away");
-     // The last preset card, scrolled into view, still takes a click.
-     let card = texts.iter().find(|(t, _)| t.starts_with("Social Square Post")).map(|(_, r)| r.center()).unwrap();
-@@ -546,19 +546,15 @@ fn text_centre_x(app: &mut VectorcraftApp, text: &str) -> Option<(f32, f32)> {
-     Some((x, screen.center().x))
+         "help.clearRecentCommands",
+diff --git a/crates/ui-egui/src/original_editor.rs b/crates/ui-egui/src/original_editor.rs
+index da3bf5d5ed..9b020ab441 100644
+--- a/crates/ui-egui/src/original_editor.rs
++++ b/crates/ui-egui/src/original_editor.rs
+@@ -68,7 +68,7 @@ pub(crate) fn cancel(app: &mut VectorcraftApp) {
  }
  
--/// The Home screen centres its welcome, its New / Open buttons and its community block, as
--/// PhotoCraft's does (#4684).
-+/// The Home screen centres its welcome, its New / Open buttons and what Illostrator is based on,
-+/// as PhotoCraft's does (#4684).
- #[test]
- fn home_welcome_and_community_are_centred() {
-     let mut app = VectorcraftApp::new(vectorcraft_engine::Session::new(), crate::Services::default());
--    for text in ["Welcome to Illostrator", "Community", "ArtCraft website", "Illostrator on getartcraft.com", "Source code on GitHub"] {
-+    for text in ["Welcome to Illostrator", "Based on Illustrator"] {
-         let (x, centre) = text_centre_x(&mut app, text).unwrap_or_else(|| panic!("{text} is drawn"));
-         assert!((x - centre).abs() < 6.0, "{text} is centred: {x} vs {centre}");
-     }
--    // The Discord button is centred; its label lies right of its icon, 0.375 of the button's 36 pt
--    // height right of the middle.
--    let (x, centre) = text_centre_x(&mut app, "Join our Discord").unwrap();
--    assert!((x - centre - 0.375 * 36.0).abs() < 2.0, "the Discord button is centred: label at {x} about {centre}");
-     // The two buttons (a label's width plus 32, at least 72, each) lie symmetrically about the
-     // centre: the first one's left edge and the second one's right edge are equally far from it.
-     let width = |label: &str| {
-diff --git a/crates/ui-egui/src/tests/nativemenu.rs b/crates/ui-egui/src/tests/nativemenu.rs
-index 4d5003464..4ba29573f 100644
---- a/crates/ui-egui/src/tests/nativemenu.rs
-+++ b/crates/ui-egui/src/tests/nativemenu.rs
-@@ -192,7 +192,7 @@ fn every_in_window_item_is_in_the_mac_menu_bar_once() {
-         assert!(a.contains_key(key) || system.contains(&key.0.as_str()) || synthesized.contains(&key.0.as_str()), "{key:?} isn't an in-window item");
-     }
-     let help = ids(menu(&mac, "Help"));
--    assert!(help.contains(&"help.discord".to_string()) && !help.contains(&"help.about".to_string()), "{help:?}");
-+    assert!(help.contains(&"help.commandPalette".to_string()) && !help.contains(&"help.about".to_string()), "{help:?}");
-     let edit = ids(menu(&mac, "Edit"));
-     assert!(!edit.contains(&"edit.preferences".to_string()) && edit.contains(&"edit.keyboardShortcuts".to_string()), "{edit:?}");
-     assert!(ids(menu(&mac, "Window")).contains(&"[Workspace]".to_string()));
-diff --git a/crates/ui-egui/src/titlebar.rs b/crates/ui-egui/src/titlebar.rs
-index 665099cf8..4cb1af7f9 100644
---- a/crates/ui-egui/src/titlebar.rs
-+++ b/crates/ui-egui/src/titlebar.rs
-@@ -322,11 +322,10 @@ mod tests {
-                     assert!(!a.shrink(0.5).intersects(b.shrink(0.5)), "{a:?} overlaps {b:?} at {width}");
-                 }
+ /// A chosen app may have been removed since Preferences saved it. Only absence falls through;
+-/// validation and launch failures are errors, as they are for PhotoCraft.
++/// validation and launch failures are errors, as they are for Loloshop.
+ pub(crate) fn try_open(app: &mut VectorcraftApp, path: &str) -> Result<bool, String> {
+     let Some(editor) = app.ui.original_editor.path.as_deref() else { return Ok(false) };
+     launch(editor, path)
+@@ -117,7 +117,7 @@ fn take_picked(app: &mut VectorcraftApp, host: &Host) -> Result<(), String> {
+     Ok(())
+ }
+ 
+-/// The File Handling row: the chosen editor, Choose… and PhotoCraft. It draws only where the platform opens files with an
++/// The File Handling row: the chosen editor, Choose… and Loloshop. It draws only where the platform opens files with an
+ /// application; `enabled` is off while Use System Defaults for Edit Original is on.
+ pub(crate) fn show(app: &mut VectorcraftApp, ui: &mut egui::Ui, enabled: bool) {
+     if !craft::platform::open::CAN_OPEN_WITH {
+@@ -133,9 +133,9 @@ pub(crate) fn show(app: &mut VectorcraftApp, ui: &mut egui::Ui, enabled: bool) {
+     Row::new().wrap(true).show(ui, |ui, _| {
+         Text::new(tl!("Edit Original with:")).show(ui);
+         let name = chosen.as_deref().and_then(|p| Path::new(p).file_name());
+-        Text::new(name.map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "PhotoCraft".into())).show(ui);
++        Text::new(name.map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "Loloshop".into())).show(ui);
+         choose = Button::new(tl!("Choose…")).enabled(enabled).show(ui).clicked();
+-        default = chosen.is_some() && Button::new("PhotoCraft").enabled(enabled).show(ui).clicked();
++        default = chosen.is_some() && Button::new("Loloshop").enabled(enabled).show(ui).clicked();
+     });
+     if choose && let Err(e) = pick(app) {
+         app.status(e);
+diff --git a/crates/ui-egui/src/prefs_dialog/descriptions.rs b/crates/ui-egui/src/prefs_dialog/descriptions.rs
+index 75e46de2d0..c55c728359 100644
+--- a/crates/ui-egui/src/prefs_dialog/descriptions.rs
++++ b/crates/ui-egui/src/prefs_dialog/descriptions.rs
+@@ -360,7 +360,7 @@ pub(crate) const DESCRIPTIONS: &[(&str, &str)] = &[
+     ),
+     (
+         "editOriginalSystemDefaults",
+-        "Edit Original opens a linked file in the system's default app for its type; off, a linked raster image opens in PhotoCraft where it is installed.",
++        "Edit Original opens a linked file in the system's default app for its type; off, a linked raster image opens in Loloshop where it is installed.",
+     ),
+     (
+         "appendConverted",
+diff --git a/crates/ui-egui/src/prefs_dialog/model.rs b/crates/ui-egui/src/prefs_dialog/model.rs
+index c51907c70e..c3bb886db6 100644
+--- a/crates/ui-egui/src/prefs_dialog/model.rs
++++ b/crates/ui-egui/src/prefs_dialog/model.rs
+@@ -258,7 +258,7 @@ impl Live<'_> {
+         for sp in PREF_SPECS.iter().filter(|s| s.category == cat) {
+             groups.add(sp.section, self.spec_row(sp));
+             if sp.key == "editOriginalSystemDefaults" {
+-                groups.add(sp.section, self.row("editOriginal", "", "Edit Original with PhotoCraft", RowKind::Custom));
++                groups.add(sp.section, self.row("editOriginal", "", "Edit Original with Loloshop", RowKind::Custom));
              }
--            // Wide windows show the whole group, the search field included; narrow ones drop the
--            // community button first, and the search field goes before the search icon.
-+            // Illostrator has no Discord button; wide windows show the search field.
-             let texts: Vec<String> = texts(&out).into_iter().map(|(t, _)| t).collect();
-             let has = |s: &str| texts.iter().any(|t| t == s);
--            assert_eq!(has("Discord"), width > 1000.0, "{width}: {texts:?}");
-+            assert!(!has("Discord"), "{width}: {texts:?}");
-             if width > 1000.0 {
-                 assert!(has("Search commands"), "the search field shows at {width}: {texts:?}");
-             }
+             if sp.key == "showExternalScriptWarning" {
+                 let english = "Script File Access revoke read write file folder";
 diff --git a/crates/ui-egui/src/updates_ui.rs b/crates/ui-egui/src/updates_ui.rs
-index dee6086e6..c3ba96b4f 100644
+index d6b6e28a8b..017e772653 100644
 --- a/crates/ui-egui/src/updates_ui.rs
 +++ b/crates/ui-egui/src/updates_ui.rs
-@@ -1,6 +1,6 @@
--//! Software updates, background check at startup, and startup prompt modal.
--
--use serde_json::Value;
-+//! Software updates. Illostrator updates through its installer (install/atualizar.ps1 in the
-+//! Illostrator repository), never from VectorCraft's releases: no check ever runs, so the updater
-+//! stays idle and its prompt never opens.
- 
- use crate::VectorcraftApp;
- 
-@@ -13,14 +13,6 @@ use craft_update::{CheckResultDialog, CheckResultResponse};
- pub(crate) struct Runtime {
-     #[cfg(not(target_arch = "wasm32"))]
-     updater: Updater,
--    /// The desktop app turns the check at start on; tests and the web build leave it off.
--    #[cfg(not(target_arch = "wasm32"))]
--    startup_check: bool,
--    #[cfg(not(target_arch = "wasm32"))]
--    check_requested: bool,
--    /// The context of the last frame, to wake the UI when a check is queued from a menu callback.
--    #[cfg(not(target_arch = "wasm32"))]
--    repaint: Option<egui::Context>,
-     /// Whether an update dialog held the input in the last frame.
-     #[cfg(not(target_arch = "wasm32"))]
-     was_blocking: bool,
-@@ -36,21 +28,12 @@ impl Default for Runtime {
-     fn default() -> Self {
-         Self {
-             updater: Updater::new(&crate::UPDATE_APP, env!("CARGO_PKG_VERSION")),
--            startup_check: false,
--            check_requested: false,
--            repaint: None,
-             was_blocking: false,
-         }
+@@ -35,7 +35,10 @@ impl Runtime {
+     /// The runtime `identity` uses: a nightly keeps no updater at all, so no check, download,
+     /// install or record can start from it.
+     fn for_identity(identity: crate::os_window::LaunchIdentity) -> Self {
+-        let updater = app_updates_allowed_for(identity).then(|| Updater::new(&crate::UPDATE_APP, env!("CARGO_PKG_VERSION")));
++        // Illostrator has no releases in VectorCraft's update feed: the updater would offer VectorCraft's and replace this
++        // build with them. Its installer's daily task (atualizar.ps1) updates it instead.
++        let _ = app_updates_allowed_for(identity);
++        let updater: Option<Updater> = None;
+         Self { updater, startup_check: false, was_modal: false }
      }
  }
- 
- impl VectorcraftApp {
--    /// Whether the app asks for a newer release when it starts (off until the desktop app turns it on).
--    #[cfg(not(target_arch = "wasm32"))]
--    pub fn set_startup_update_check(&mut self, on: bool) {
--        self.updates_rt.startup_check = on;
--    }
--
-     /// Starts the install helper of an update that is ready, so it installs once the process has
-     /// exited (does nothing when no update is ready). Call it in `on_exit` when the process ends
-     /// there, since the app is then never dropped.
-@@ -60,34 +43,10 @@ impl VectorcraftApp {
-     }
+@@ -70,6 +73,8 @@ fn check_dialog() -> UpdateCheckDialog {
+     UpdateCheckDialog::new(env!("CARGO_PKG_VERSION"))
  }
  
--pub(crate) fn check(app: &mut VectorcraftApp) -> Result<Value, String> {
--    #[cfg(not(target_arch = "wasm32"))]
--    {
--        app.updates_rt.check_requested = true;
--        if let Some(ctx) = &app.updates_rt.repaint {
--            ctx.request_repaint();
--        }
--        Ok(Value::Null)
--    }
--    #[cfg(target_arch = "wasm32")]
--    {
--        app.updates_rt.manual_window_open = true;
--        app.updates_rt.status_message = Some("Update check is not supported in the web browser.".into());
--        Ok(Value::Null)
--    }
--}
--
- pub(crate) fn tick(app: &mut VectorcraftApp, ctx: &egui::Context) {
-     #[cfg(not(target_arch = "wasm32"))]
-     {
--        let rt = &mut app.updates_rt;
--        rt.repaint = Some(ctx.clone());
--        if std::mem::take(&mut rt.check_requested) {
--            rt.updater.check_now(ctx);
--        } else if rt.startup_check {
--            rt.updater.check_at_start(ctx);
--        }
--        rt.updater.tick(ctx);
-+        app.updates_rt.updater.tick(ctx);
-     }
-     #[cfg(target_arch = "wasm32")]
-     let _ = (app, ctx);
-@@ -216,7 +175,7 @@ pub(crate) fn close_dialogs_for_test(app: &mut VectorcraftApp) {
- #[cfg(test)]
- mod tests {
-     use super::*;
--    use serde_json::json;
-+    use serde_json::{Value, json};
-     use vectorcraft_engine::Session;
-     use vectorcraft_tools::{PointerEvent, PointerKind};
- 
-@@ -305,7 +264,6 @@ mod tests {
-         assert!(!rt.manual_window_open);
-         #[cfg(not(target_arch = "wasm32"))]
-         {
--            assert!(!rt.startup_check);
-             assert!(!rt.updater.prompt_open());
-             assert_eq!(rt.updater.status(), &Status::Idle);
-         }
++// Help › Check for Updates is out of the layer's Help menu and commands; upstream's tests still call it.
++#[cfg_attr(not(test), allow(dead_code))]
+ pub(crate) fn check(app: &mut VectorcraftApp) -> Result<Value, String> {
+     // PLAN: assumed `VectorcraftApp::dialogs() -> Option<handle>` whose `with(|host: &mut DialogHost| ..)` runs on the host (wg.S1).
+     let dialogs = app.dialogs().ok_or("no window")?;

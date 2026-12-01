@@ -14,9 +14,27 @@ cd "$1"
 
 # file:code pairs (the code trimmed).
 ALLOWED=(
-  # The result window's Check Again: it only shows while a check is under way, and none starts.
-  "crates/ui-egui/src/updates_ui.rs:CheckResultResponse::CheckAgain => rt.updater.check_now(ctx),"
+  # Help › Check for Updates (out of the layer's menu), the check at start and the result dialog's
+  # Check Again: all on app.updates_rt.updater, which the layer leaves None (checked below).
+  "crates/ui-egui/src/updates_ui.rs:updater.check_now();"
+  "crates/ui-egui/src/updates_ui.rs:updater.check_at_start();"
+  "crates/ui-egui/src/updates_ui.rs:Some(CheckChoice::CheckAgain | CheckChoice::CheckNow) => updater.check_now(),"
 )
+
+# Those calls are harmless only while no updater exists: the layer's Runtime has none, and
+# nothing else in the app's code builds one (updates_ui.rs's test module is left out).
+if ! grep -qE '^ *let updater: Option<Updater> = None;$' crates/ui-egui/src/updates_ui.rs; then
+  echo "::error::updates_ui.rs no longer leaves the updater out (let updater: Option<Updater> = None)"
+  exit 1
+fi
+built=$(for f in $(grep -rlE 'Updater::new\(' apps crates --include='*.rs' | grep -vE '(^|/)tests(/|\.rs$)|_tests\.rs$'); do
+  awk -v file="$f" '/^(pub(\([a-z]+\))? )?mod tests/ { exit } /Updater::new\(/ { print file ":" FNR ": " $0 }' "$f"
+done)
+if [ -n "$built" ]; then
+  echo "$built"
+  echo "::error::VectorCraft builds an updater outside its tests; see above"
+  exit 1
+fi
 
 found=$(grep -rlE '\.check_at_start\(|\.check_now\(|check_for_update\(' apps crates --include='*.rs' \
   | grep -vE '(^|/)tests(/|\.rs$)|_tests\.rs$' || true)
