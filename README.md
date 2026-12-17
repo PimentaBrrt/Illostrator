@@ -12,9 +12,9 @@ Release. Assim as novidades do VectorCraft chegam sozinhas. É o irmão do
 
 ## Instalar
 
-Baixe e abra o **[instalador do Loloshop e do Illostrator](https://github.com/PimentaBrrt/loloshop/releases/download/instalador/Instalar-Loloshop-e-Illostrator.exe)**. Ele deixa escolher os apps,
+Baixe e abra o **[Lolo Installer](https://github.com/PimentaBrrt/loloshop/releases/download/instalador/Lolo-Installer.exe)**, que instala o Loloshop, o Illostrator e o LoDesign. Ele deixa escolher os apps,
 baixa a versão mais nova de cada um, cria os atalhos, liga a atualização automática e conecta ao
-Claude Desktop. Para remover: **Configurações › Apps › Apps instalados › Loloshop e Illostrator**.
+Claude Desktop. Para remover: **Configurações › Apps › Apps instalados › Lolo Installer**.
 
 O instalador não tem assinatura digital, então o Windows pode desconfiar dele:
 
