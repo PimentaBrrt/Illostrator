@@ -22,6 +22,10 @@ foreach ($link in @(
 $folders = @(Join-Path $env:APPDATA 'Claude')
 $folders += @(Get-ChildItem (Join-Path $env:LOCALAPPDATA 'Packages') -Directory -Filter 'Claude_*' -ErrorAction SilentlyContinue |
   ForEach-Object { Join-Path $_.FullName 'LocalCache\Roaming\Claude' })
+# Desde novembro de 2026 o Claude Desktop guarda seus dados, e esse arquivo, em
+# %LOCALAPPDATA%\Claude-Data\<pasta do app>, e nao le mais os lugares acima.
+$folders += @(Get-ChildItem (Join-Path $env:LOCALAPPDATA 'Claude-Data') -Directory -ErrorAction SilentlyContinue |
+  ForEach-Object { $_.FullName })
 foreach ($folder in $folders) {
   $path = Join-Path $folder 'claude_desktop_config.json'
   if (-not (Test-Path $path)) { continue }
