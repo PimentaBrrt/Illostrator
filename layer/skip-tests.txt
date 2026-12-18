@@ -49,3 +49,7 @@ tests::script_xmp::temporary_names_outside_the_grants_are_not_made
 # Added 2026-12-01: with craft-fonts on the runner the matched text reads "no", not "no.";
 # passes here without them. Failed the same twice, not a flake.
 turned_near_matched_round_glyphs_keep_the_line_turn
+
+# Added 2026-12-18, Windows only: the test adds one nanosecond to a SystemTime, which counts in
+# 100 ns steps on Windows, so the time stays the same. The filter itself works.
+the_recently_added_recheck_follows_the_filter_and_the_clock
