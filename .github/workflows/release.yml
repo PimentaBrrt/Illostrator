@@ -4,6 +4,9 @@ name: Release
 # release with Illostrator-windows-x64.exe (the app) and Illostrator-cli-windows-x64.exe (its MCP
 # server). Nothing is published when VectorCraft, the layer and this workflow haven't changed since
 # the last release, or when any step fails (the last release stays the latest).
+#
+# The tests and the build run side by side, on two runners: one after the other they took 5h40
+# from a cold cache (3h50 of tests, 1h40 of build) and a job may run at most 6h.
 
 on:
   schedule:
@@ -28,17 +31,25 @@ concurrency:
   group: illostrator-release
   cancel-in-progress: false
 
+env:
+  TARGET: x86_64-pc-windows-msvc
+  GH_TOKEN: ${{ github.token }}
+
+defaults:
+  run:
+    shell: bash
+
 jobs:
-  release:
+  prepare:
+    # Picks the VectorCraft commit, so that the tests and the build use the same one even when
+    # VectorCraft moves on while they run, and names the release.
     runs-on: windows-latest
-    # Compiling the tests takes 1h30 and the release build about 1h, from a cold cache more.
-    timeout-minutes: 330
-    env:
-      TARGET: x86_64-pc-windows-msvc
-      GH_TOKEN: ${{ github.token }}
-    defaults:
-      run:
-        shell: bash
+    timeout-minutes: 20
+    outputs:
+      upstream: ${{ steps.tree.outputs.upstream }}
+      tag: ${{ steps.tree.outputs.tag }}
+      fonts: ${{ steps.tree.outputs.fonts }}
+      skip: ${{ steps.tree.outputs.skip }}
     steps:
       - uses: actions/checkout@v4
 
@@ -70,17 +81,23 @@ jobs:
             echo "skip=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: No update check reaches VectorCraft's releases
-        if: steps.tree.outputs.skip != 'true'
-        # Illostrator updates through install/atualizar.ps1: a check of VectorCraft's releases would
-        # offer to replace Illostrator with VectorCraft.
-        run: bash layer/update-guard.sh upstream
+  test:
+    needs: prepare
+    if: needs.prepare.outputs.skip != 'true' && !inputs.skip_tests
+    runs-on: windows-latest
+    # From a cold cache: 2h30 compiling the tests, 1h20 running them.
+    timeout-minutes: 345
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the Illostrator tree
+        run: bash layer/build-tree.sh upstream "${{ needs.prepare.outputs.upstream }}"
 
       - name: Fetch craft-fonts
-        if: steps.tree.outputs.skip != 'true' && steps.tree.outputs.fonts != ''
+        if: needs.prepare.outputs.fonts != ''
         run: |
           git init -q craft-fonts
-          git -C craft-fonts fetch -q --depth=1 https://github.com/storytold/craft-fonts.git "${{ steps.tree.outputs.fonts }}"
+          git -C craft-fonts fetch -q --depth=1 https://github.com/storytold/craft-fonts.git "${{ needs.prepare.outputs.fonts }}"
           git -C craft-fonts checkout -q FETCH_HEAD
           # A Windows path: cargo's build scripts can't read Git Bash's /d/a/... form. REQUIRED fails
           # the build instead of leaving the Japanese, Chinese and Korean fonts out of the app.
@@ -88,18 +105,15 @@ jobs:
           echo "CRAFT_FONTS_REQUIRED=1" >> "$GITHUB_ENV"
 
       - name: Rust
-        if: steps.tree.outputs.skip != 'true'
         run: rustup update stable --no-self-update && rustup default stable
 
       - uses: Swatinem/rust-cache@v2
-        if: steps.tree.outputs.skip != 'true'
         with:
           workspaces: upstream
           # The cache holds compiled dependencies, not results: a failed run still saves it.
           cache-on-failure: true
 
       - name: More virtual memory
-        if: steps.tree.outputs.skip != 'true'
         # The runner's 16 GB and small paging file ran out compiling VectorCraft's test binaries
         # ("The paging file is too small for this operation to complete", os error 1455).
         uses: al-cheb/configure-pagefile-action@v1.5
@@ -109,12 +123,10 @@ jobs:
           disk-root: "D:"
 
       - name: nextest
-        if: steps.tree.outputs.skip != 'true' && !inputs.skip_tests
         # The test runner VectorCraft's CI uses, at the version its .config/nextest.toml requires.
         run: curl -sSfL https://get.nexte.st/0.9.150/windows-tar | tar zxf - -C "${CARGO_HOME:-$HOME/.cargo}/bin"
 
       - name: Test
-        if: steps.tree.outputs.skip != 'true' && !inputs.skip_tests
         shell: pwsh
         working-directory: upstream
         env:
@@ -140,8 +152,48 @@ jobs:
           cargo nextest run --locked --no-fail-fast --retries 1 -- @skip
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+  build:
+    needs: prepare
+    if: needs.prepare.outputs.skip != 'true'
+    runs-on: windows-latest
+    # From a cold cache: 1h40.
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the Illostrator tree
+        run: bash layer/build-tree.sh upstream "${{ needs.prepare.outputs.upstream }}"
+
+      - name: No update check reaches VectorCraft's releases
+        # Illostrator updates through install/atualizar.ps1: a check of VectorCraft's releases would
+        # offer to replace Illostrator with VectorCraft.
+        run: bash layer/update-guard.sh upstream
+
+      - name: Fetch craft-fonts
+        if: needs.prepare.outputs.fonts != ''
+        run: |
+          git init -q craft-fonts
+          git -C craft-fonts fetch -q --depth=1 https://github.com/storytold/craft-fonts.git "${{ needs.prepare.outputs.fonts }}"
+          git -C craft-fonts checkout -q FETCH_HEAD
+          echo "CRAFT_FONTS_DIR=$(cygpath -w "$PWD/craft-fonts")" >> "$GITHUB_ENV"
+          echo "CRAFT_FONTS_REQUIRED=1" >> "$GITHUB_ENV"
+
+      - name: Rust
+        run: rustup update stable --no-self-update && rustup default stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: upstream
+          cache-on-failure: true
+
+      - name: More virtual memory
+        uses: al-cheb/configure-pagefile-action@v1.5
+        with:
+          minimum-size: 16GB
+          maximum-size: 32GB
+          disk-root: "D:"
+
       - name: Build
-        if: steps.tree.outputs.skip != 'true'
         shell: pwsh
         working-directory: upstream
         env:
@@ -153,14 +205,38 @@ jobs:
           cargo build --release --locked -p vectorcraft -p vectorcraft-cli --target $env:TARGET
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Publish
-        if: steps.tree.outputs.skip != 'true'
+      - name: Keep the executables for the publish job
         run: |
-          up="${{ steps.tree.outputs.upstream }}"
-          tag="${{ steps.tree.outputs.tag }}"
           mkdir -p dist
           cp "upstream/target/$TARGET/release/vectorcraft.exe" dist/Illostrator-windows-x64.exe
           cp "upstream/target/$TARGET/release/vectorcraft-cli.exe" dist/Illostrator-cli-windows-x64.exe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: illostrator
+          path: dist/
+          retention-days: 3
+
+  publish:
+    # Only when the build passed and the tests passed (or were skipped on purpose).
+    needs: [prepare, test, build]
+    if: >-
+      ${{ !cancelled() && needs.prepare.outputs.skip != 'true' && needs.build.result == 'success' &&
+      (needs.test.result == 'success' || (needs.test.result == 'skipped' && inputs.skip_tests)) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: illostrator
+          path: dist/
+
+      - name: Publish
+        run: |
+          up="${{ needs.prepare.outputs.upstream }}"
+          tag="${{ needs.prepare.outputs.tag }}"
           {
             echo "Illostrator built from VectorCraft [\`${up:0:9}\`](https://github.com/storytold/vectorcraft/commit/$up) and this repository at \`$(git rev-parse --short=7 HEAD)\`."
             prev=$(gh release view --json tagName -q .tagName 2>/dev/null || true)
@@ -169,7 +245,7 @@ jobs:
               echo
               echo "What's new in VectorCraft since the last release: https://github.com/storytold/vectorcraft/compare/$prev_up...$up"
             fi
-          } > dist/notes.md
+          } > notes.md
           gh release create "$tag" dist/Illostrator-windows-x64.exe dist/Illostrator-cli-windows-x64.exe \
             --title "Illostrator $(date -u +%F) (VectorCraft ${up:0:9})" \
-            --notes-file dist/notes.md --latest
+            --notes-file notes.md --latest
